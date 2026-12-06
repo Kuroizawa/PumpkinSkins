@@ -1,0 +1,11 @@
+# Feasibility experiment 3 (round trip) seen by ANOTHER player: after a skin change the viewer
+# gets a fresh tab entry that carries the new value. Companion: set_refresh_others.bot2.
+wait 4s
+console tellraw @a "SYNC_A_READY"
+expect_chat "SYNC_B_READY" 30s
+console skinsdebug setraw {bot} VIEWERSEESTHISVALUE
+expect_log "APPLY" 10s
+wait 3s
+console skinsdebug info {bot}
+expect_log "skinsdebug: INFO {bot}" 5s
+expect_no_log "ERROR"

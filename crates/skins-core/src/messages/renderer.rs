@@ -5,7 +5,7 @@
 use crate::utils::LocaleTag;
 
 use super::component::Component;
-use super::message::Message;
+use super::message::{Message, PumpkinMessage};
 use super::minimessage::{Placeholder, parse_minimessage};
 use super::repository::LocaleRepository;
 
@@ -106,4 +106,32 @@ pub fn format_duration_localized(
     }
 
     out.trim().to_string()
+}
+
+
+/// Render a [`PumpkinMessage`] through the same parent + prefix pipeline as [`render_message`].
+#[must_use]
+pub fn render_pumpkin_message(
+    repo: &LocaleRepository,
+    locale: &LocaleTag,
+    key: PumpkinMessage,
+    placeholders: &[Placeholder],
+    disable_prefix: bool,
+) -> Option<Component> {
+    let raw = repo.get_pumpkin_raw(locale, key)?;
+    if raw.is_empty() {
+        return None;
+    }
+
+    let component = parse_minimessage(raw, placeholders);
+    if let Some(parent) = key.parent()
+        && (parent != Message::PrefixFormat || !disable_prefix)
+    {
+        let mut next = Vec::with_capacity(placeholders.len() + 1);
+        next.extend_from_slice(placeholders);
+        next.push(Placeholder::component("message", component));
+        return render_message(repo, locale, parent, &next, disable_prefix);
+    }
+
+    Some(component)
 }

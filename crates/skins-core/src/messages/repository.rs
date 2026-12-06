@@ -6,7 +6,7 @@ use std::fmt;
 
 use crate::utils::{LocaleTag, parse_locale_strict};
 
-use super::message::Message;
+use super::message::{Message, PumpkinMessage};
 
 /// All 60 shipped SkinsRestorer locale files, embedded verbatim from `crates/skins-core/locales/`.
 pub const BUNDLED_LOCALES: &[(&str, &str)] = &[
@@ -139,6 +139,7 @@ pub fn get_translation_locale(file_name: &str) -> Result<LocaleTag, LocaleError>
 #[derive(Debug, Clone)]
 pub struct LocaleRepository {
     messages: HashMap<Message, HashMap<LocaleTag, String>>,
+    pumpkin_messages: HashMap<PumpkinMessage, HashMap<LocaleTag, String>>,
 }
 
 impl LocaleRepository {
@@ -147,6 +148,7 @@ impl LocaleRepository {
     pub fn empty() -> Self {
         Self {
             messages: HashMap::new(),
+            pumpkin_messages: HashMap::new(),
         }
     }
 
@@ -155,6 +157,9 @@ impl LocaleRepository {
         let mut repo = Self::empty();
         for &(file_name, content) in BUNDLED_LOCALES {
             repo.load_default_json(file_name, content)?;
+        }
+        for msg in PumpkinMessage::ALL {
+            repo.add_pumpkin_message(msg, LocaleTag::english(), msg.default_english().to_string());
         }
         repo.verify_valid()?;
         Ok(repo)
@@ -206,6 +211,9 @@ impl LocaleRepository {
             if let Some(message) = Message::from_key(&key) {
                 self.add_message(message, locale.clone(), value);
                 report.loaded_count += 1;
+            } else if let Some(pmsg) = PumpkinMessage::from_key(&key) {
+                self.add_pumpkin_message(pmsg, locale.clone(), value);
+                report.loaded_count += 1;
             } else {
                 report.unknown_keys.push(key);
             }
@@ -217,6 +225,11 @@ impl LocaleRepository {
     /// Insert or overwrite a single translation string.
     pub fn add_message(&mut self, key: Message, locale: LocaleTag, value: String) {
         self.messages.entry(key).or_default().insert(locale, value);
+    }
+
+    /// Insert or overwrite a Pumpkin-specific translation string.
+    pub fn add_pumpkin_message(&mut self, key: PumpkinMessage, locale: LocaleTag, value: String) {
+        self.pumpkin_messages.entry(key).or_default().insert(locale, value);
     }
 
     /// Verify every [`Message`] variant exists and has a base English (`en`) translation.
@@ -241,6 +254,21 @@ impl LocaleRepository {
     #[must_use]
     pub fn get_raw(&self, locale: &LocaleTag, key: Message) -> Option<&str> {
         let locale_map = self.messages.get(&key)?;
+        let normalized = LocaleTag::new(&locale.language, locale.region.as_deref());
+        if let Some(val) = locale_map.get(&normalized) {
+            return Some(val.as_str());
+        }
+        let lang_only = normalized.language_only();
+        if let Some(val) = locale_map.get(&lang_only) {
+            return Some(val.as_str());
+        }
+        locale_map.get(&LocaleTag::english()).map(String::as_str)
+    }
+
+    /// Look up the raw MiniMessage template for a [`PumpkinMessage`] using the same 3-step fallback.
+    #[must_use]
+    pub fn get_pumpkin_raw(&self, locale: &LocaleTag, key: PumpkinMessage) -> Option<&str> {
+        let locale_map = self.pumpkin_messages.get(&key)?;
         let normalized = LocaleTag::new(&locale.language, locale.region.as_deref());
         if let Some(val) = locale_map.get(&normalized) {
             return Some(val.as_str());

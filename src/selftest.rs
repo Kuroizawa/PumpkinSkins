@@ -1,0 +1,384 @@
+//! `skinsdebug selftest` (plan F2): logs `SELFTEST <name> OK|FAIL|SKIP <detail>` per check and
+//! `SELFTEST DONE ok=<n> fail=<n> skip=<n>` when everything (including the network jobs) is done.
+//!
+//! `NETWORK` checks report `SKIP` instead of `FAIL` when the transport fails.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use pumpkin_plugin_api::Server;
+use skins_core::config::Config;
+use skins_core::connections::http::{HttpMethod, build_http_request};
+use skins_core::event::SkinApplyEvent;
+use skins_core::messages::{BUNDLED_LOCALES, Message, PumpkinMessage};
+use skins_core::model::{
+    FavouriteData, HistoryData, MojangCacheData, PlayerData, SkinIdentifier, SkinProperty,
+    SkinVariant,
+};
+use skins_core::storage::{
+    CooldownCheckResult, CooldownStore, FileAdapter, Fs, PlayerStorage, SkinStorage, StorageAdapter,
+};
+use skins_core::utils::{parse_sound, sound_to_minecraft_key};
+use tracing::info;
+use uuid::Uuid;
+
+use crate::fsx::RealFs;
+use crate::jobs::{self, Kind, Machine, Output};
+use crate::msg::{Target, render, render_extra, send};
+use crate::state::{data_dir, limbo_name, with_core, with_sched};
+use crate::text::to_text_component;
+use crate::util::now_secs;
+
+static OK: AtomicU32 = AtomicU32::new(0);
+static FAIL: AtomicU32 = AtomicU32::new(0);
+static SKIP: AtomicU32 = AtomicU32::new(0);
+/// Network jobs still running (plus 1 while the synchronous part runs).
+static PENDING: AtomicU32 = AtomicU32::new(0);
+
+fn report(name: &str, result: Result<String, String>) {
+    match result {
+        Ok(detail) => {
+            OK.fetch_add(1, Ordering::Relaxed);
+            info!("SELFTEST {name} OK {detail}");
+        }
+        Err(detail) => {
+            FAIL.fetch_add(1, Ordering::Relaxed);
+            info!("SELFTEST {name} FAIL {detail}");
+        }
+    }
+}
+
+fn skip(name: &str, why: &str) {
+    SKIP.fetch_add(1, Ordering::Relaxed);
+    info!("SELFTEST {name} SKIP NETWORK {why}");
+}
+
+fn finish_one() {
+    if PENDING.fetch_sub(1, Ordering::Relaxed) == 1 {
+        info!(
+            "SELFTEST DONE ok={} fail={} skip={}",
+            OK.load(Ordering::Relaxed),
+            FAIL.load(Ordering::Relaxed),
+            SKIP.load(Ordering::Relaxed)
+        );
+    }
+}
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+/// Run the whole selftest.
+pub fn run(server: &Server) {
+    OK.store(0, Ordering::Relaxed);
+    FAIL.store(0, Ordering::Relaxed);
+    SKIP.store(0, Ordering::Relaxed);
+    PENDING.store(1, Ordering::Relaxed);
+
+    report("data_folder", data_folder());
+    report("atomic_rename", atomic_rename());
+    report("config_roundtrip", config_roundtrip());
+    report("locale_files", locale_files());
+    report("message_render", message_render());
+    report("sound_key", sound_key());
+    report("apply_event", apply_event());
+    report("storage_files", storage_files());
+    report("limbo_world", limbo_world(server));
+    report("tick_budget", tick_budget());
+
+    start_network();
+    finish_one(); // the synchronous part
+}
+
+fn root() -> RealFs {
+    RealFs::new(data_dir())
+}
+
+fn data_folder() -> Result<String, String> {
+    let mut fs = root();
+    fs.write_atomic("selftest/a.txt", b"hello").map_err(err)?;
+    let read = fs.read("selftest/a.txt").map_err(err)?;
+    if read.as_deref() != Some(b"hello".as_slice()) {
+        return Err("read back differs".to_string());
+    }
+    fs.rename("selftest/a.txt", "selftest/b.txt").map_err(err)?;
+    if fs.exists("selftest/a.txt") || !fs.exists("selftest/b.txt") {
+        return Err("rename did not move the file".to_string());
+    }
+    let names = fs.list_dir_names("selftest").map_err(err)?;
+    if !names.iter().any(|n| n == "b.txt") {
+        return Err(format!("list_dir lacks b.txt: {names:?}"));
+    }
+    if !fs.delete("selftest/b.txt").map_err(err)? {
+        return Err("delete reported nothing to delete".to_string());
+    }
+    Ok(format!("dir={}", data_dir()))
+}
+
+fn atomic_rename() -> Result<String, String> {
+    let mut fs = root();
+    fs.write_atomic("selftest/atomic.json", b"{\"a\":1}").map_err(err)?;
+    fs.write_atomic("selftest/atomic.json", b"{\"a\":2}").map_err(err)?;
+    let read = fs.read("selftest/atomic.json").map_err(err)?;
+    if read.as_deref() != Some(b"{\"a\":2}".as_slice()) {
+        return Err("overwrite failed".to_string());
+    }
+    if fs.exists("selftest/atomic.json.tmp") {
+        return Err("tmp file left behind".to_string());
+    }
+    let _ = fs.delete("selftest/atomic.json");
+    Ok(format!("rename_fallback_used={}", crate::fsx::rename_fallback_used()))
+}
+
+fn config_roundtrip() -> Result<String, String> {
+    let default = Config::default();
+    let yaml = default.render();
+    let mut fs = root();
+    fs.write_atomic("selftest/config.yml", yaml.as_bytes()).map_err(err)?;
+    let bytes = fs
+        .read("selftest/config.yml")
+        .map_err(err)?
+        .ok_or("config.yml vanished")?;
+    let (parsed, report) = Config::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.message)?;
+    if parsed != default {
+        return Err("rendered default config does not parse back to the default".to_string());
+    }
+    let _ = fs.delete("selftest/config.yml");
+    // the live file
+    let live = fs.read("config.yml").map_err(err)?.ok_or("config.yml missing")?;
+    let (_, live_report) = Config::parse(&String::from_utf8_lossy(&live)).map_err(|e| e.message)?;
+    Ok(format!(
+        "bytes={} default_needs_rewrite={} live_needs_rewrite={}",
+        yaml.len(),
+        report.needs_rewrite,
+        live_report.needs_rewrite
+    ))
+}
+
+fn locale_files() -> Result<String, String> {
+    let fs = root();
+    let mut missing = Vec::new();
+    for (name, content) in BUNDLED_LOCALES {
+        match fs.read(&format!("locales/repository/{name}")).map_err(err)? {
+            Some(bytes) if bytes == content.as_bytes() => {}
+            _ => missing.push(*name),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!("missing or different: {missing:?}"));
+    }
+    if !fs.is_dir("locales/custom") {
+        return Err("locales/custom is missing".to_string());
+    }
+    Ok(format!("files={}", BUNDLED_LOCALES.len()))
+}
+
+fn message_render() -> Result<String, String> {
+    // The catalogue path (parent chain + prefix) through the delivery helper.
+    let catalogue = render(&Target::Console, Message::SuccessSkinChange, &[])
+        .ok_or("SuccessSkinChange rendered to nothing")?
+        .to_plain();
+    if !catalogue.starts_with("[SkinsRestorer]") {
+        return Err(format!("unexpected catalogue text '{catalogue}'"));
+    }
+    send(&Target::Console, Message::SuccessSkinChange, &[]);
+    let component = render_extra(&Target::Console, PumpkinMessage::SelfRefreshNotice, &[])
+        .ok_or("the notice rendered to nothing")?;
+    let plain = component.to_plain();
+    let text = to_text_component(&component);
+    let encoded = text.encode();
+    if encoded.is_empty() {
+        return Err("TextComponent::encode is empty".to_string());
+    }
+    Ok(format!("catalogue='{catalogue}' notice='{plain}' nbt_bytes={}", encoded.len()))
+}
+
+fn sound_key() -> Result<String, String> {
+    let rec = parse_sound("ENTITY_PLAYER_TELEPORT, 0.7")
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("no sound parsed")?;
+    let key = sound_to_minecraft_key(&rec.sound);
+    if key != "minecraft:entity.player.teleport" {
+        return Err(format!("unexpected key {key}"));
+    }
+    Ok(format!("{key} volume={}", rec.volume))
+}
+
+/// Test hook: acts only on the nil uuid, so it is inert for real players.
+fn test_hook(event: &mut SkinApplyEvent<Uuid>) {
+    if event.player != Some(Uuid::nil()) {
+        return;
+    }
+    match event.property.value.as_str() {
+        "cancel-me" => event.set_cancelled(true),
+        "replace-me" => event.set_property(SkinProperty::of("replaced", "sig")),
+        _ => {}
+    }
+}
+
+fn apply_event() -> Result<String, String> {
+    static REGISTERED: AtomicU32 = AtomicU32::new(0);
+    if REGISTERED.swap(1, Ordering::Relaxed) == 0 {
+        crate::apply::subscribe(test_hook);
+    }
+    let mut cancelled = SkinApplyEvent::new(Some(Uuid::nil()), SkinProperty::of("cancel-me", ""));
+    crate::apply::fire_apply_event(&mut cancelled);
+    let mut replaced = SkinApplyEvent::new(Some(Uuid::nil()), SkinProperty::of("replace-me", ""));
+    crate::apply::fire_apply_event(&mut replaced);
+    let mut other = SkinApplyEvent::new(Some(Uuid::from_u128(7)), SkinProperty::of("cancel-me", ""));
+    crate::apply::fire_apply_event(&mut other);
+    if !cancelled.is_cancelled() || replaced.property.value != "replaced" || other.is_cancelled() {
+        return Err("hooks did not cancel/replace as expected".to_string());
+    }
+    Ok("cancel and replace".to_string())
+}
+
+fn storage_files() -> Result<String, String> {
+    let storage_root = format!("{}/selftest/storage", data_dir());
+    std::fs::create_dir_all(&storage_root).map_err(err)?;
+    let fs = RealFs::new(storage_root);
+    let gui = Config::default().gui;
+    let mut a = FileAdapter::open(fs, gui, now_secs()).map_err(err)?;
+    let uuid = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
+    let prop = SkinProperty::of("dmFsdWU=", "c2ln");
+    let now = now_secs();
+
+    // player data + history + favourites
+    let id = SkinIdentifier::of_custom("selftest");
+    PlayerStorage::set_skin_id_of_player(&mut a, uuid, id.clone(), now);
+    if PlayerStorage::get_skin_id_of_player(&mut a, uuid, now) != Some(id.clone()) {
+        return Err("player data".to_string());
+    }
+    a.set_player_data(uuid, &PlayerData::of(uuid, Some(id.clone()), true));
+    a.add_player_history(uuid, HistoryData::of(now, id.clone()));
+    if a.get_player_history_count(uuid).map_err(err)? != 1 {
+        return Err("history".to_string());
+    }
+    a.add_player_favourite(uuid, FavouriteData::of(now, id.clone()));
+    if a.get_player_favourite_count(uuid).map_err(err)? != 1 {
+        return Err("favourites".to_string());
+    }
+    // player skin
+    SkinStorage::set_player_skin_data(&mut a, uuid, "SelfTest", prop.clone(), now);
+    let skin = a.get_player_skin_data(uuid).map_err(err)?.ok_or("player skin")?;
+    if skin.property != prop {
+        return Err("player skin property".to_string());
+    }
+    // url skin + index
+    let url = "https://example.invalid/skin.png";
+    SkinStorage::set_url_skin_data(&mut a, url, "ms1", prop.clone(), SkinVariant::Slim);
+    SkinStorage::set_url_skin_index(&mut a, url, SkinVariant::Slim);
+    if a.get_url_skin_data(url, SkinVariant::Slim).map_err(err)?.is_none()
+        || a.get_url_skin_index(url).map_err(err)?.is_none()
+    {
+        return Err("url skin".to_string());
+    }
+    // custom skin
+    SkinStorage::set_custom_skin_data(&mut a, "selftest", prop.clone());
+    if a.get_custom_skin_data("selftest").map_err(err)?.is_none() {
+        return Err("custom skin".to_string());
+    }
+    // mojang cache
+    a.set_cached_uuid("selftest", MojangCacheData { unique_id: Some(uuid), timestamp: now });
+    if a.get_cached_uuid("selftest").map_err(err)?.is_none() {
+        return Err("uuid cache".to_string());
+    }
+    // cooldown
+    let _ = CooldownStore::set(&mut a, uuid, "skin", 60, now);
+    match CooldownStore::check(&mut a, uuid, "skin", false, now).map_err(err)? {
+        CooldownCheckResult::OnCooldown { .. } => {}
+        CooldownCheckResult::Allowed => return Err("cooldown".to_string()),
+    }
+    // clean up what we created
+    a.remove_player_history(uuid, now);
+    a.remove_player_favourite(uuid, &id);
+    a.remove_player_skin_data(uuid);
+    a.remove_url_skin_data(url, SkinVariant::Slim);
+    a.remove_url_skin_index(url);
+    a.remove_custom_skin_data("selftest");
+    a.remove_cooldown(uuid, "skin");
+    Ok("player,history,favourite,playerskin,url,urlindex,custom,cache,cooldown".to_string())
+}
+
+fn limbo_world(server: &Server) -> Result<String, String> {
+    match limbo_name() {
+        Some(name) => {
+            if server.get_world_by_name(&name).is_some() {
+                Ok(format!("world={name}"))
+            } else {
+                Err(format!("world {name} does not exist"))
+            }
+        }
+        None => Err("limbo world was not created".to_string()),
+    }
+}
+
+fn tick_budget() -> Result<String, String> {
+    let (tick, last, max, over) =
+        with_sched(|s| (s.tick, s.last_tick_us, s.max_tick_us, s.ticks_over_hard_cap));
+    if tick == 0 {
+        return Err("the repeating task has not run".to_string());
+    }
+    Ok(format!("ticks={tick} lastUs={last} maxUs={max} overHardCap={over}"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Network checks
+// ---------------------------------------------------------------------------------------------
+
+fn start_network() {
+    let Some((ua, no_conn)) = with_core(|c| (c.user_agent.clone(), c.cfg.advanced.no_connections)) else {
+        report("network_setup", Err("PumpkinSkins is not initialised".to_string()));
+        return;
+    };
+    if no_conn {
+        skip("mojang_https_get", "advanced.noConnections is set");
+        skip("mojang_profile_lookup", "advanced.noConnections is set");
+        return;
+    }
+    match build_http_request(false, HttpMethod::Get, "https://api.mojang.com/", &ua, &[], None, 8_000) {
+        Ok(req) => {
+            PENDING.fetch_add(1, Ordering::Relaxed);
+            jobs::spawn(Kind::Selftest { name: "mojang_https_get" }, Machine::Raw(Some(req)));
+        }
+        Err(e) => report("mojang_https_get", Err(err(e))),
+    }
+    PENDING.fetch_add(1, Ordering::Relaxed);
+    jobs::spawn(
+        Kind::Selftest { name: "mojang_profile_lookup" },
+        Machine::PlayerSkin(Box::new(skins_core::storage::GetPlayerSkinMachine::new("Notch", false, true))),
+    );
+}
+
+/// A selftest job finished.
+pub fn on_job(name: &'static str, out: Output) {
+    match (name, out) {
+        ("mojang_https_get", Output::Raw(Ok(resp))) => {
+            report(
+                name,
+                Ok(format!("status={} bytes={}", resp.status, resp.body.len())),
+            );
+        }
+        ("mojang_https_get", Output::Raw(Err(e))) => skip(name, &e),
+        ("mojang_profile_lookup", Output::PlayerSkin(Ok(Some(found)))) => {
+            let signed = !found.skin_property.signature.is_empty();
+            report(
+                name,
+                if signed {
+                    Ok(format!(
+                        "uuid={} value_len={} signed=true",
+                        found.unique_id,
+                        found.skin_property.value.len()
+                    ))
+                } else {
+                    Err("the Mojang profile has no signature".to_string())
+                },
+            );
+        }
+        ("mojang_profile_lookup", Output::PlayerSkin(Ok(None))) => {
+            report(name, Err("Notch was not found".to_string()));
+        }
+        ("mojang_profile_lookup", Output::PlayerSkin(Err(e))) => skip(name, &e.to_string()),
+        (other, _) => report(other, Err("unexpected output".to_string())),
+    }
+    finish_one();
+}

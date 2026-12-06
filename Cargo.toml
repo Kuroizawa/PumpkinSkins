@@ -16,6 +16,9 @@ crate-type = ["cdylib"]
 skins-core = { path = "crates/skins-core" }
 pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.2.2+26.3-26.60" }
 tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["serde"] }
+wasi = "0.14"
 
 [profile.release]
 lto = true

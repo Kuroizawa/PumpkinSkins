@@ -1,0 +1,289 @@
+//! `skinsdebug`: the temporary console command of step 03 (plan F1). The real `/skin` tree is
+//! step 04. Console only; results of asynchronous work are logged (`info!`) because the command
+//! handle is gone when the job finishes.
+
+use pumpkin_plugin_api::command::{
+    Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs, StringType,
+};
+use pumpkin_plugin_api::commands::CommandHandler;
+use pumpkin_plugin_api::common::NamedColor;
+use pumpkin_plugin_api::permission::{Permission, PermissionDefault, PermissionLevel};
+use pumpkin_plugin_api::player::Player;
+use pumpkin_plugin_api::text::TextComponent;
+use pumpkin_plugin_api::{Context, Server};
+use skins_core::config::SelfRefresh;
+use skins_core::connections::http::{HttpMethod, build_http_request};
+use skins_core::model::SkinIdentifier;
+use skins_core::model::SkinProperty;
+use skins_core::storage::{
+    FindOrCreateSkinDataMachine, GetSkinForPlayerMachine, PlayerStorage, SkinStorage,
+    UpdatePlayerSkinMachine,
+};
+use tracing::info;
+use uuid::Uuid;
+
+use crate::apply;
+use crate::jobs::{self, Kind, Machine};
+use crate::state::{limbo_name, with_core, with_jobs, with_marks, with_sched};
+use crate::util::{now_secs, to_uuid, value_hash};
+
+pub const PERMISSION: &str = "PumpkinSkins:debug";
+
+fn fail(msg: &str) -> CommandError {
+    CommandError::CommandFailed(TextComponent::text(msg).color_named(NamedColor::Red))
+}
+
+fn say(sender: &CommandSender, text: &str) {
+    info!("skinsdebug: {text}");
+    sender.send_message(TextComponent::text(text));
+}
+
+fn simple(args: &ConsumedArgs, key: &str) -> String {
+    match args.get_value(key) {
+        Arg::Simple(s) => s,
+        _ => String::new(),
+    }
+}
+
+fn target(server: &Server, args: &ConsumedArgs) -> Result<Player, CommandError> {
+    let name = simple(args, "player");
+    server
+        .get_player_by_name(&name)
+        .ok_or_else(|| fail(&format!("Player {name} is not online.")))
+}
+
+struct Run(fn(&CommandSender, &Server, &ConsumedArgs) -> Result<i32, CommandError>);
+
+impl CommandHandler for Run {
+    fn handle(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        if !sender.is_console() {
+            return Err(fail("skinsdebug is a console command."));
+        }
+        (self.0)(&sender, &server, &args)
+    }
+}
+
+fn word(name: &str) -> CommandNode {
+    CommandNode::argument(name, &ArgumentType::String(StringType::SingleWord))
+}
+
+fn greedy(name: &str) -> CommandNode {
+    CommandNode::argument(name, &ArgumentType::String(StringType::Greedy))
+}
+
+fn player_cmd(
+    name: &str,
+    f: fn(&CommandSender, &Server, &ConsumedArgs) -> Result<i32, CommandError>,
+) -> CommandNode {
+    CommandNode::literal(name).then(word("player").execute(Run(f)))
+}
+
+fn cmd_http(sender: &CommandSender, _server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let url = simple(args, "url");
+    let ua = with_core(|c| (c.user_agent.clone(), c.cfg.advanced.no_connections))
+        .ok_or_else(|| fail("PumpkinSkins is not initialised."))?;
+    let request = build_http_request(ua.1, HttpMethod::Get, &url, &ua.0, &[], None, 10_000)
+        .map_err(|e| fail(&format!("{e}")))?;
+    jobs::spawn(Kind::DebugHttp { url: url.clone() }, Machine::Raw(Some(request)));
+    say(sender, &format!("GET {url} started"));
+    Ok(1)
+}
+
+fn cmd_set(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    let input = simple(args, "input");
+    let uuid = to_uuid(player.get_id());
+    jobs::spawn(
+        Kind::DebugSet { target: uuid, input: input.clone() },
+        Machine::Find(Box::new(FindOrCreateSkinDataMachine::new(input.clone(), None))),
+    );
+    say(sender, &format!("resolving '{input}' for {}", player.get_name()));
+    Ok(1)
+}
+
+/// `setraw <player> <value> [signature]`: inject a property without any network (offline tests).
+/// It is stored as the custom skin `raw_<name>` so the login path re-applies it.
+fn cmd_setraw(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    let value = simple(args, "value");
+    let signature = simple(args, "signature");
+    let uuid = to_uuid(player.get_id());
+    let skin_name = format!("raw_{}", player.get_name().to_lowercase());
+    let property = SkinProperty::of(value, signature);
+    let stored = with_core(|c| {
+        SkinStorage::set_custom_skin_data(&mut c.adapter, &skin_name, property.clone());
+        PlayerStorage::set_skin_id_of_player(
+            &mut c.adapter,
+            uuid,
+            SkinIdentifier::of_custom(&skin_name),
+            now_secs(),
+        );
+    });
+    if stored.is_none() {
+        return Err(fail("PumpkinSkins is not initialised."));
+    }
+    say(sender, &format!("raw skin {skin_name} value={} stored", value_hash(&property.value)));
+    apply::apply_skin(server, uuid, property, true);
+    Ok(1)
+}
+
+fn login_job(server: &Server, kind_target: &Player, clear: bool) -> Result<(), CommandError> {
+    let uuid = to_uuid(kind_target.get_id());
+    let name = kind_target.get_name();
+    if clear {
+        with_core(|c| PlayerStorage::remove_skin_id_of_player(&mut c.adapter, uuid, now_secs()))
+            .ok_or_else(|| fail("PumpkinSkins is not initialised."))?;
+    }
+    let _ = server;
+    jobs::spawn(
+        Kind::DebugApply { target: uuid },
+        Machine::Login(Box::new(GetSkinForPlayerMachine::for_property(uuid, name, false, false))),
+    );
+    Ok(())
+}
+
+fn cmd_clear(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    login_job(server, &player, true)?;
+    say(sender, &format!("cleared the stored skin of {}", player.get_name()));
+    Ok(1)
+}
+
+fn cmd_apply(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    login_job(server, &player, false)?;
+    say(sender, &format!("re-resolving the skin of {}", player.get_name()));
+    Ok(1)
+}
+
+fn cmd_update(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    let uuid = to_uuid(player.get_id());
+    jobs::spawn(
+        Kind::DebugRefresh { target: uuid },
+        Machine::Update(Box::new(UpdatePlayerSkinMachine::refresh(uuid))),
+    );
+    say(sender, &format!("updating the Mojang skin of {}", player.get_name()));
+    Ok(1)
+}
+
+fn cmd_refresh(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    apply::refresh(server, to_uuid(player.get_id()));
+    say(sender, &format!("refresh of {} started", player.get_name()));
+    Ok(1)
+}
+
+fn cmd_trip(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    apply::start_trip(server, to_uuid(player.get_id()), false);
+    say(sender, &format!("round trip of {} started", player.get_name()));
+    Ok(1)
+}
+
+fn cmd_transfer(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    apply::transfer(server, to_uuid(player.get_id()));
+    say(sender, &format!("transfer of {} started", player.get_name()));
+    Ok(1)
+}
+
+fn cmd_info(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let player = target(server, args)?;
+    let uuid: Uuid = to_uuid(player.get_id());
+    let textures = match player.get_skin() {
+        Some(s) => format!(
+            "value={} signed={} len={}",
+            value_hash(&s.value),
+            s.signature.is_some(),
+            s.value.len()
+        ),
+        None => "none".to_string(),
+    };
+    let stored = with_core(|c| {
+        PlayerStorage::get_skin_id_of_player(&mut c.adapter, uuid, now_secs())
+            .map(|id| format!("{}:{}", id.skin_type.as_str(), id.identifier))
+    })
+    .flatten()
+    .unwrap_or_else(|| "none".to_string());
+    let (trip, transfers, trips_done, transfers_done, login) = with_marks(|m| {
+        (
+            m.trips.contains_key(&uuid),
+            m.transfers.contains_key(&uuid),
+            m.round_trips_done,
+            m.transfers_done,
+            m.login.get(&uuid).map(|p| format!("{p:?}")),
+        )
+    });
+    let (tick, last_us, max_us, over, later, cooldowns) = with_sched(|s| {
+        (
+            s.tick,
+            s.last_tick_us,
+            s.max_tick_us,
+            s.ticks_over_hard_cap,
+            s.pending_later(),
+            s.pending_cooldowns(),
+        )
+    });
+    let jobs = with_jobs(|j| j.count());
+    let mode = with_core(|c| c.cfg.pumpkin.self_refresh).unwrap_or(SelfRefresh::Notice);
+    say(
+        sender,
+        &format!(
+            "INFO {} uuid={uuid} textures[{textures}] stored[{stored}] login[{login:?}] trip={trip} \
+             transferMark={transfers} tripsDone={trips_done} transfersDone={transfers_done} \
+             selfRefresh={} limbo={:?} jobs={jobs} http={} tick={tick} lastTickUs={last_us} \
+             maxTickUs={max_us} overHardCap={over} later={later} cooldownDeletions={cooldowns}",
+            player.get_name(),
+            mode.as_str(),
+            limbo_name(),
+            crate::http::active_count()
+        ),
+    );
+    Ok(1)
+}
+
+fn cmd_selftest(sender: &CommandSender, server: &Server, _args: &ConsumedArgs) -> Result<i32, CommandError> {
+    say(sender, "selftest started");
+    crate::selftest::run(server);
+    Ok(1)
+}
+
+/// Register the permission and the command.
+pub fn register(context: &Context) {
+    let _ = context.register_permission(&Permission {
+        node: PERMISSION.to_string(),
+        description: "Use the temporary skinsdebug console command".to_string(),
+        default: PermissionDefault::Op(PermissionLevel::Four),
+        children: Vec::new(),
+    });
+    let command = Command::new(&["skinsdebug".to_string()], "PumpkinSkins step-03 debug command")
+        .then(CommandNode::literal("http").then(greedy("url").execute(Run(cmd_http))))
+        .then(
+            CommandNode::literal("set")
+                .then(word("player").then(greedy("input").execute(Run(cmd_set)))),
+        )
+        .then(
+            CommandNode::literal("setraw").then(
+                word("player").then(
+                    word("value")
+                        .execute(Run(cmd_setraw))
+                        .then(word("signature").execute(Run(cmd_setraw))),
+                ),
+            ),
+        )
+        .then(player_cmd("clear", cmd_clear))
+        .then(player_cmd("apply", cmd_apply))
+        .then(player_cmd("update", cmd_update))
+        .then(player_cmd("refresh", cmd_refresh))
+        .then(player_cmd("trip", cmd_trip))
+        .then(player_cmd("transfer", cmd_transfer))
+        .then(player_cmd("info", cmd_info))
+        .then(CommandNode::literal("selftest").execute(Run(cmd_selftest)));
+    context.register_command(command, PERMISSION);
+}

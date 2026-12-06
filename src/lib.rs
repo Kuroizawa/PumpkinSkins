@@ -8,8 +8,26 @@
     clippy::indexing_slicing
 )]
 
+mod apply;
+mod boot;
+mod complete;
+mod debugcmd;
+mod fsx;
+mod http;
+mod jobs;
+mod listener;
+mod msg;
+mod selftest;
+mod state;
+mod text;
+mod tick;
+mod util;
+mod worlds;
+
+use std::sync::atomic::Ordering;
+
 use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, permissions};
-use tracing::info;
+use tracing::{error, info};
 
 struct PumpkinSkins;
 
@@ -33,12 +51,33 @@ impl Plugin for PumpkinSkins {
         }
     }
 
-    fn on_load(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+    fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+        state::state().shutting_down.store(false, Ordering::Relaxed);
+        // Spec05 §2 order: data folder -> config -> locales -> storage -> connections. A failing
+        // stage logs its error and leaves the plugin half-initialised (spec05 fact 14).
+        boot::boot(&context.get_data_folder());
+
+        let server = context.get_server();
+        let limbo = state::with_core(|c| c.cfg.pumpkin.limbo_world.clone());
+        if let Some(name) = limbo {
+            worlds::init(&server, &name);
+        }
+
+        if let Err(e) = listener::register(&context) {
+            error!("Could not register the event handlers: {e}");
+        }
+        debugcmd::register(&context);
+        tick::start(&context);
+
         info!("PumpkinSkins {} enabled", env!("CARGO_PKG_VERSION"));
         Ok(())
     }
 
     fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+        state::state().shutting_down.store(true, Ordering::Relaxed);
+        tick::stop();
+        jobs::shutdown();
+        // Storage writes through on every change; nothing else to flush.
         info!("PumpkinSkins {} unloaded", env!("CARGO_PKG_VERSION"));
         Ok(())
     }

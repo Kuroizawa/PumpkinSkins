@@ -886,3 +886,48 @@ impl Message {
         }
     }
 }
+
+
+/// Pumpkin-specific message keys outside the 190 SkinsRestorer Java keys (Plan 03 D1).
+///
+/// These are never written into `locales/repository/` or `locales/custom/` defaults,
+/// but ship with English defaults in memory and can be overridden in `locales/custom/*.json`
+/// like any other key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PumpkinMessage {
+    /// Shown to a player after a skin update when `pumpkin.selfRefresh` is `NOTICE`.
+    SelfRefreshNotice,
+}
+
+impl PumpkinMessage {
+    pub const ALL: [Self; 1] = [Self::SelfRefreshNotice];
+
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::SelfRefreshNotice => "pumpkinskins.self_refresh_notice",
+        }
+    }
+
+    #[must_use]
+    pub const fn default_english(self) -> &'static str {
+        match self {
+            Self::SelfRefreshNotice => "<yellow>Your skin has been updated for other players. Rejoin the server to see the change yourself.</yellow>",
+        }
+    }
+
+    #[must_use]
+    pub const fn parent(self) -> Option<Message> {
+        match self {
+            Self::SelfRefreshNotice => Some(Message::SuccessGeneric),
+        }
+    }
+
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "pumpkinskins.self_refresh_notice" => Some(Self::SelfRefreshNotice),
+            _ => None,
+        }
+    }
+}

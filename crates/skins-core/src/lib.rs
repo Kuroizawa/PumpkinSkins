@@ -23,6 +23,7 @@ pub mod error;
 pub mod event;
 pub mod messages;
 pub mod model;
+pub mod refresh;
 pub mod storage;
 pub mod utils;
 pub mod uuid_utils;

@@ -1,0 +1,419 @@
+//! Applying a skin (plan D, PARITY D8, feasibility §3-§4, spec01 §7, spec09 §3).
+//!
+//! `player.set_skin` is the server-side truth: every tab entry the server builds afterwards
+//! carries the new value. Entries the clients already hold are refreshed by
+//! - a world round trip through the void limbo world (viewers, feasibility §4.1), and
+//! - for the player themself either a transfer (reconnect) or a notice, per
+//!   `pumpkin.selfRefresh` (feasibility §3.2).
+
+use std::sync::Mutex;
+
+use pumpkin_plugin_api::java_packets::{CRemovePlayerInfo, CSetExperience, ClientboundPacket};
+use pumpkin_plugin_api::player::{PlayerSkin, Player};
+use pumpkin_plugin_api::wit::pumpkin::plugin::sounds::SoundCategory;
+use pumpkin_plugin_api::world::World;
+use pumpkin_plugin_api::Server;
+use skins_core::config::SelfRefresh;
+use skins_core::event::SkinApplyEvent;
+use skins_core::messages::PumpkinMessage;
+use skins_core::model::SkinProperty;
+use skins_core::refresh::{TRIP_TIMEOUT_TICKS, TransferMark, Trip, TripAction};
+use skins_core::utils::{parse_sound, sound_to_minecraft_key};
+use tracing::{debug, info, warn};
+use uuid::Uuid;
+
+use crate::msg::Target;
+use crate::state::{limbo_name, with_core, with_marks};
+use crate::tick::{Later, now_tick, run_later};
+use crate::util::{to_uuid, to_wit, value_hash};
+
+/// Where the player is parked in the limbo world (a bedrock platform, see `worlds.rs`).
+pub const LIMBO_POS: (f64, f64, f64) = (8.5, 100.0, 8.5);
+
+/// A listener of the internal `SkinApplyEvent` (spec01 §6; later exposed over IPC, D11).
+pub type ApplyHook = fn(&mut SkinApplyEvent<Uuid>);
+
+static HOOKS: Mutex<Vec<ApplyHook>> = Mutex::new(Vec::new());
+
+/// Register a listener of the internal apply event.
+pub fn subscribe(hook: ApplyHook) {
+    HOOKS.lock().unwrap_or_else(|e| e.into_inner()).push(hook);
+}
+
+/// Run the listeners over `event` (cancel / replace the property).
+pub fn fire_apply_event(event: &mut SkinApplyEvent<Uuid>) {
+    let hooks: Vec<ApplyHook> = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for hook in hooks {
+        hook(event);
+    }
+}
+
+/// `name|dimension`: the unique key of a world (the name alone is shared by the default levels).
+#[must_use]
+pub fn world_key(world: &World) -> String {
+    format!("{}|{}", world.get_name(), world.get_dimension())
+}
+
+/// The world with `key`, if it exists.
+#[must_use]
+pub fn find_world(server: &Server, key: &str) -> Option<World> {
+    let (name, dimension) = key.split_once('|')?;
+    server
+        .get_all_worlds()
+        .into_iter()
+        .find(|w| w.get_name() == name && w.get_dimension() == dimension)
+}
+
+fn default_world(server: &Server) -> Option<World> {
+    let worlds = server.get_all_worlds();
+    let idx = worlds
+        .iter()
+        .position(|w| w.get_dimension() == "minecraft:overworld")
+        .or(if worlds.is_empty() { None } else { Some(0) })?;
+    worlds.into_iter().nth(idx)
+}
+
+/// Set the textures property of the player (empty property = the empty skin, spec09 §3.4).
+pub fn set_property(player: &Player, property: &SkinProperty) {
+    let signature = if property.signature.is_empty() {
+        None
+    } else {
+        Some(property.signature.clone())
+    };
+    player.set_skin(&PlayerSkin {
+        value: property.value.clone(),
+        signature,
+    });
+}
+
+/// `SharedSkinApplier.applySkin(player, property)`: event, `set_skin`, sound, refresh.
+///
+/// `sound` is `true` for the command/API path and `false` for the join path (spec01 fact 12).
+pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bool) {
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
+        return; // not online (spec09 §3.2)
+    };
+    let mut event = SkinApplyEvent::new(Some(uuid), property);
+    fire_apply_event(&mut event);
+    if event.is_cancelled() {
+        debug!("SkinApplyEvent for {uuid} was cancelled");
+        return;
+    }
+    let property = event.property;
+    set_property(&player, &property);
+    info!(
+        "APPLY {} value={} signed={}",
+        player.get_name(),
+        value_hash(&property.value),
+        !property.signature.is_empty()
+    );
+    if sound {
+        play_sound(&player);
+    }
+    drop(player);
+    refresh(server, uuid);
+}
+
+/// Refresh the clients after `set_skin` (D8).
+pub fn refresh(server: &Server, uuid: Uuid) {
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
+        return;
+    };
+    if player.as_java().is_none() {
+        return; // Bedrock players are out of scope (feasibility §4.5)
+    }
+    let mode = with_core(|c| c.cfg.pumpkin.self_refresh).unwrap_or(SelfRefresh::Notice);
+    drop(player);
+    match mode {
+        SelfRefresh::Transfer => transfer(server, uuid),
+        SelfRefresh::Notice => start_trip(server, uuid, true),
+    }
+}
+
+fn category(name: &str) -> SoundCategory {
+    match name.to_ascii_uppercase().as_str() {
+        "MUSIC" => SoundCategory::Music,
+        "RECORDS" => SoundCategory::Records,
+        "WEATHER" => SoundCategory::Weather,
+        "BLOCKS" => SoundCategory::Blocks,
+        "HOSTILE" => SoundCategory::Hostile,
+        "NEUTRAL" => SoundCategory::Neutral,
+        "PLAYERS" => SoundCategory::Players,
+        "AMBIENT" => SoundCategory::Ambient,
+        "VOICE" => SoundCategory::Voice,
+        "UI" => SoundCategory::Ui,
+        _ => SoundCategory::Master,
+    }
+}
+
+/// `SoundUtil.playSound` (spec09 §7.2): the configured sound, to this player only.
+pub fn play_sound(player: &Player) {
+    let Some((enabled, value)) = with_core(|c| {
+        (c.cfg.server.sound.enabled, c.cfg.server.sound.value.clone())
+    }) else {
+        return;
+    };
+    if !enabled {
+        return;
+    }
+    match parse_sound(&value) {
+        Ok(Some(rec)) => {
+            let key = sound_to_minecraft_key(&rec.sound);
+            player.play_custom_sound(&key, category(&rec.category), rec.volume, rec.pitch);
+        }
+        Ok(None) => warn!("Invalid sound value in config: {value}"),
+        Err(e) => warn!("Invalid sound value in config: {value} ({e:?})"),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Self: transfer
+// ---------------------------------------------------------------------------------------------
+
+/// `pumpkin.selfRefresh = TRANSFER`: reconnect the player (feasibility §3.2).
+pub fn transfer(server: &Server, uuid: Uuid) {
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
+        return;
+    };
+    let Some(java) = player.as_java() else {
+        return;
+    };
+    let Some((host_cfg, port)) = with_core(|c| {
+        (c.cfg.pumpkin.transfer_host.clone(), c.cfg.pumpkin.transfer_port)
+    }) else {
+        return;
+    };
+    let host = if host_cfg.trim().is_empty() {
+        java.get_server_address()
+    } else {
+        host_cfg
+    };
+    let port = u16::try_from(port.clamp(1, 65535)).unwrap_or(25565);
+    let name = player.get_name();
+    let tick = now_tick();
+    with_marks(|m| {
+        m.transfers.insert(uuid, TransferMark::new(tick));
+        m.transfers_done = m.transfers_done.saturating_add(1);
+    });
+    info!("TRANSFER {name} -> {host}:{port}");
+    player.transfer(&host, port);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Others: world round trip
+// ---------------------------------------------------------------------------------------------
+
+/// Start (or extend) the round trip of `uuid`. `notice` sends the rejoin hint afterwards.
+pub fn start_trip(server: &Server, uuid: Uuid, notice: bool) {
+    // A trip is already running: do one more when it ends (the property may have changed
+    // after the viewers received the entry).
+    let running = with_marks(|m| {
+        m.trips.get_mut(&uuid).map(|t| {
+            t.again = true;
+            t.notice |= notice;
+        })
+    });
+    if running.is_some() {
+        return;
+    }
+    let Some(limbo) = limbo_name() else {
+        warn!("No limbo world: the skin of {uuid} is not refreshed for the other players");
+        return;
+    };
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
+        return;
+    };
+    if player.as_java().is_none() {
+        return;
+    }
+    let world = player.get_world();
+    if world.get_name() == limbo {
+        return; // already parked; the join handler sends it home
+    }
+    if player.get_health() <= 0.0 {
+        // Dead players have no entity to refresh: try again shortly (bounded).
+        run_later(20, Later::RetryRefresh { uuid, tries: 1 });
+        return;
+    }
+    let key = world_key(&world);
+    let pos = player.get_position();
+    let (yaw, pitch) = (player.get_yaw(), player.get_pitch());
+    drop(world);
+    hygiene(server, uuid, &key);
+    let Some(limbo_world) = server.get_world_by_name(&limbo) else {
+        warn!("Limbo world {limbo} does not exist: the skin of {uuid} is not refreshed for the others");
+        return;
+    };
+    let mut trip = Trip::new(key, pos, yaw, pitch);
+    trip.notice = notice;
+    let generation = trip.generation;
+    with_marks(|m| m.trips.insert(uuid, trip));
+    run_later(TRIP_TIMEOUT_TICKS, Later::TripTimeout { uuid, generation });
+    info!("TRIP {} to limbo", player.get_name());
+    player.teleport(LIMBO_POS, Some(0.0), Some(0.0), limbo_world);
+}
+
+/// Drop stale tab entries of `target` for players in other worlds (feasibility §1.2, §4.1 step 2):
+/// the vanilla client ignores a later ADD for a uuid it still holds.
+fn hygiene(server: &Server, target: Uuid, target_world: &str) {
+    let players = server.get_all_players();
+    for viewer in players {
+        if to_uuid(viewer.get_id()) == target {
+            continue;
+        }
+        let Some(java) = viewer.as_java() else {
+            continue;
+        };
+        if world_key(&viewer.get_world()) == target_world {
+            continue;
+        }
+        java.send_packet(&ClientboundPacket::CRemovePlayerInfo(CRemovePlayerInfo {
+            players: vec![to_wit(target)],
+        }));
+        debug!("hygiene: CRemovePlayerInfo({target}) to {}", viewer.get_name());
+    }
+}
+
+/// `PlayerChangedWorldEvent`: advance the round trip of the player.
+pub fn on_changed_world(server: &Server, player: &Player, to_world: &World) {
+    let uuid = to_uuid(player.get_id());
+    let Some(limbo) = limbo_name() else { return };
+    let to_name = to_world.get_name();
+    // Cheap pre-check: no trip, no host calls.
+    if with_marks(|m| !m.trips.contains_key(&uuid)) {
+        return;
+    }
+    let arg = if to_name == limbo { limbo.clone() } else { world_key(to_world) };
+    let action = with_marks(|m| m.trips.get_mut(&uuid).map(|t| t.on_changed_world(&arg, &limbo)));
+    match action {
+        Some(TripAction::ReturnToOrigin) => {
+            info!("TRIP {} in limbo, returning", player.get_name());
+            run_later(1, Later::TripReturn { uuid });
+        }
+        Some(TripAction::Finish { again, notice }) => {
+            with_marks(|m| {
+                m.trips.remove(&uuid);
+                m.round_trips_done = m.round_trips_done.saturating_add(1);
+            });
+            info!("TRIP {} done", player.get_name());
+            run_later(2, Later::Resend { uuid });
+            if notice {
+                run_later(3, Later::Notice { uuid });
+            }
+            if again {
+                run_later(4, Later::RetryRefresh { uuid, tries: 0 });
+            }
+        }
+        _ => {}
+    }
+    let _ = server;
+}
+
+/// Teleport the player of a trip back to the remembered position.
+fn return_to_origin(server: &Server, uuid: Uuid, trip: &Trip) {
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
+        return;
+    };
+    let world = find_world(server, &trip.origin_world).or_else(|| default_world(server));
+    let Some(world) = world else {
+        warn!("No world to return {} to", player.get_name());
+        return;
+    };
+    player.teleport(trip.pos, Some(trip.yaw), Some(trip.pitch), world);
+}
+
+/// XP and effects are not resent by the server after a world change (feasibility §3.4).
+fn resend_state(player: &Player) {
+    let Some(java) = player.as_java() else { return };
+    java.send_packet(&ClientboundPacket::CSetExperience(CSetExperience {
+        progress: player.get_experience_progress(),
+        level: player.get_experience_level(),
+        total_experience: player.get_experience_points(),
+    }));
+    for effect in player.get_active_effects() {
+        player.add_effect(effect);
+    }
+}
+
+/// Run one piece of delayed work.
+pub fn run_job(server: &Server, job: Later) {
+    match job {
+        Later::TripReturn { uuid } => {
+            let trip = with_marks(|m| m.trips.get(&uuid).cloned());
+            if let Some(trip) = trip {
+                return_to_origin(server, uuid, &trip);
+            }
+        }
+        Later::TripTimeout { uuid, generation } => {
+            let action = with_marks(|m| m.trips.get(&uuid).map(|t| t.on_timeout(generation)));
+            if action == Some(TripAction::Rollback) {
+                let trip = with_marks(|m| m.trips.remove(&uuid));
+                warn!("TRIP of {uuid} timed out: rolling back");
+                if let Some(trip) = trip {
+                    let in_limbo = server
+                        .get_player_by_uuid(to_wit(uuid))
+                        .is_some_and(|p| Some(p.get_world().get_name()) == limbo_name());
+                    if in_limbo {
+                        return_to_origin(server, uuid, &trip);
+                    }
+                }
+            }
+        }
+        Later::Resend { uuid } => {
+            if let Some(player) = server.get_player_by_uuid(to_wit(uuid)) {
+                resend_state(&player);
+            }
+        }
+        Later::Notice { uuid } => {
+            if let Some(player) = server.get_player_by_uuid(to_wit(uuid)) {
+                crate::msg::send_extra(&Target::Player(&player), PumpkinMessage::SelfRefreshNotice, &[]);
+            }
+        }
+        Later::LimboRescue { uuid } => rescue_from_limbo(server, uuid),
+        Later::RetryRefresh { uuid, tries } => {
+            let alive = server
+                .get_player_by_uuid(to_wit(uuid))
+                .is_some_and(|p| p.get_health() > 0.0);
+            if alive || tries >= 10 {
+                if alive {
+                    start_trip(server, uuid, false);
+                }
+            } else {
+                run_later(20, Later::RetryRefresh { uuid, tries: tries.saturating_add(1) });
+            }
+        }
+    }
+}
+
+/// A player standing in the limbo world with no trip (relog during a trip, crash): send them
+/// to their remembered position, else the default world spawn (plan D2).
+pub fn rescue_from_limbo(server: &Server, uuid: Uuid) {
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
+        return;
+    };
+    let in_limbo = Some(player.get_world().get_name()) == limbo_name();
+    if !in_limbo {
+        return;
+    }
+    if with_marks(|m| m.trips.contains_key(&uuid)) {
+        return; // a live trip brings them back itself
+    }
+    if let Some(lost) = with_marks(|m| m.lost.remove(&uuid))
+        && let Some(world) = find_world(server, &lost.origin_world).or_else(|| default_world(server))
+    {
+        info!("LIMBO {} sent back to their remembered position", player.get_name());
+        player.teleport(lost.pos, Some(lost.yaw), Some(lost.pitch), world);
+        return;
+    }
+    let Some(world) = default_world(server) else {
+        return;
+    };
+    let spawn = world.get_spawn_location();
+    let pos = (
+        f64::from(spawn.pos.x) + 0.5,
+        f64::from(spawn.pos.y),
+        f64::from(spawn.pos.z) + 0.5,
+    );
+    info!("LIMBO {} sent to the world spawn", player.get_name());
+    player.teleport(pos, Some(spawn.yaw), Some(spawn.pitch), world);
+}

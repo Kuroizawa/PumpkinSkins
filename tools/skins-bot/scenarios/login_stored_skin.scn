@@ -1,0 +1,13 @@
+# Feasibility experiment 1 (login with a stored skin). Offline: the skin is injected with
+# `skinsdebug setraw` (stored as custom skin raw_<name>), the bot reconnects, and its own tab
+# entry (and the server-side truth) must carry the stored value from the very first packet.
+wait 2s
+console skinsdebug setraw {bot} STOREDSKINVALUEAAAA
+expect_log "raw skin raw_" 10s
+wait 1s
+reconnect 2s
+expect_log "LOGIN-APPLY {bot} value=" 10s
+expect_skin {bot} STOREDSKINVALUEAAAA 10s
+console skinsdebug info {bot}
+expect_log "skinsdebug: INFO {bot}" 5s
+expect_no_log "ERROR"

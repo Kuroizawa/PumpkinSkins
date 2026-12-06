@@ -1,0 +1,10 @@
+# NETWORK (Mojang, well-known name): a looked-up skin is signed and a viewer receives it signed.
+# (In NOTICE mode the player's own tab entry is not refreshed: only the viewer is checked.)
+# Companion: set_notch_signed.bot2.
+wait 4s
+console tellraw @a "SYNC_A_READY"
+expect_chat "SYNC_B_READY" 30s
+console skinsdebug set {bot} Notch
+expect_log "DEBUG set Notch: id=" 20s
+wait 3s
+expect_no_log "ERROR"

@@ -684,6 +684,97 @@ pub fn parse_sound(input: &str) -> Result<Option<SoundRecord>, SoundParseError> 
     }))
 }
 
+/// Minecraft sound-path segments that contain an underscore themselves; an XSeries-style
+/// enum name such as `BLOCK_NOTE_BLOCK_PLING` must keep them together (`block.note_block.pling`).
+const SOUND_COMPOUND_SEGMENTS: &[&str] = &[
+    "note_block",
+    "experience_orb",
+    "armor_stand",
+    "item_frame",
+    "glow_item_frame",
+    "iron_golem",
+    "snow_golem",
+    "polar_bear",
+    "cave_spider",
+    "magma_cube",
+    "wither_skeleton",
+    "elder_guardian",
+    "ender_dragon",
+    "ender_eye",
+    "ender_pearl",
+    "end_portal",
+    "wandering_trader",
+    "zombie_villager",
+    "zombified_piglin",
+    "piglin_brute",
+    "skeleton_horse",
+    "zombie_horse",
+    "puffer_fish",
+    "tropical_fish",
+    "amethyst_block",
+    "amethyst_cluster",
+    "fishing_bobber",
+    "firework_rocket",
+    "lightning_bolt",
+    "wooden_door",
+    "iron_door",
+    "wooden_button",
+    "stone_button",
+    "wooden_trapdoor",
+    "iron_trapdoor",
+    "fence_gate",
+    "pressure_plate",
+    "chorus_flower",
+    "chorus_fruit",
+    "ender_chest",
+    "brewing_stand",
+    "enchantment_table",
+    "level_up",
+];
+
+/// Convert the lower-cased sound name of a [`SoundRecord`] into a namespaced Minecraft sound
+/// key for `player.play_custom_sound` (spec09 §7.2 port note).
+///
+/// - Already namespaced (`minecraft:...`, `ns:...`): returned unchanged.
+/// - Dotted path (`block.note_block.pling`): `minecraft:` is prepended.
+/// - XSeries/Bukkit enum style (`entity_player_teleport`): the underscores become dots, except
+///   inside the well-known compound segments of `SOUND_COMPOUND_SEGMENTS`.
+#[must_use]
+pub fn sound_to_minecraft_key(sound_name: &str) -> String {
+    let lower = sound_name.to_ascii_lowercase();
+    if lower.contains(':') {
+        return lower;
+    }
+    if lower.contains('.') {
+        return format!("minecraft:{lower}");
+    }
+    let tokens: Vec<&str> = lower.split('_').collect();
+    let mut segments: Vec<String> = Vec::with_capacity(tokens.len());
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let mut matched = 0usize;
+        for take in (2..=3usize).rev() {
+            let Some(slice) = tokens.get(i..i.saturating_add(take)) else {
+                continue;
+            };
+            let joined = slice.join("_");
+            if SOUND_COMPOUND_SEGMENTS.contains(&joined.as_str()) {
+                segments.push(joined);
+                matched = take;
+                break;
+            }
+        }
+        if matched == 0 {
+            if let Some(tok) = tokens.get(i) {
+                segments.push((*tok).to_string());
+            }
+            matched = 1;
+        }
+        i = i.saturating_add(matched);
+    }
+    format!("minecraft:{}", segments.join("."))
+}
+
 // ---------------------------------------------------------------------------
 // SemanticVersion (spec01 §4.3)
 // ---------------------------------------------------------------------------
@@ -965,5 +1056,15 @@ mod tests {
         assert!(!b.is_newer_than(&a));
         let c = SemanticVersion::parse("15.12.7-SNAPSHOT").unwrap();
         assert!(c.is_newer_than(&a));
+    }
+
+    #[test]
+    fn sound_key_mapping() {
+        assert_eq!(sound_to_minecraft_key("entity_player_teleport"), "minecraft:entity.player.teleport");
+        assert_eq!(sound_to_minecraft_key("block_note_block_pling"), "minecraft:block.note_block.pling");
+        assert_eq!(sound_to_minecraft_key("block.note_block.pling"), "minecraft:block.note_block.pling");
+        assert_eq!(sound_to_minecraft_key("minecraft:entity.experience_orb.pickup"), "minecraft:entity.experience_orb.pickup");
+        assert_eq!(sound_to_minecraft_key("entity_experience_orb_pickup"), "minecraft:entity.experience_orb.pickup");
+        assert_eq!(sound_to_minecraft_key("custom:foo.bar"), "custom:foo.bar");
     }
 }

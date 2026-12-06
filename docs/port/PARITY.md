@@ -44,3 +44,23 @@ section; revisit when the API allows), **N/A** (has no meaning on Pumpkin).
 ## Open questions for the owner
 - Keep or fix the GUI page-boundary bug (D10)?
 - Default of `pumpkin.selfRefresh` (after the experiments).
+
+## Config keys on Pumpkin (step 03, plan D4)
+
+Every key is parsed and written back unchanged (config parity). Keys that name a Bukkit/Paper mechanism get the meaning below.
+
+| Key | Pumpkin meaning |
+|---|---|
+| `advanced.teleportRefresh` | **no-op.** The refresh is always the world round trip (others) plus `pumpkin.selfRefresh` (self); no teleport-based variant exists. Logged once at debug level when `true`. |
+| `server.dismountPlayerOnSkinUpdate`, `server.remountPlayerOnSkinUpdate`, `server.dismountPassengersOnSkinUpdate` | **no-op.** WIT v0.1 has no vehicle/passenger API (no dismount, no passenger list). The round trip changes world; the server detaches riders itself. |
+| `server.resourcePackFix` | **no-op.** The Paper resource-pack race it works around does not exist; a TRANSFER reconnect re-sends the pack like any join. |
+| `server.sound.enabled`, `server.sound.value` | **kept.** The Bukkit sound name (`ENTITY_PLAYER_TELEPORT, 0.7`) is mapped to a namespaced key (`minecraft:entity.player.teleport`) and played with `play_custom_sound`. |
+| `advanced.enablePaperJoinListener` | **no-op.** The login hook is always `AsyncPlayerPreLoginEvent` + `PlayerLoginEvent`. |
+| `advanced.disableOnJoinSkins` | **kept** (no skin resolution at login). |
+| `advanced.noConnections` | **kept** (every HTTP request is refused with the same error as in Java). |
+| `advanced.playerHeadChatObjects` | **no-op** until step 06 decides on chat objects. |
+| `login.noSkinIfLoginCanceled` | **limited.** Another plugin cancelling the login cannot be seen at pre-login; the skin is resolved anyway and only applied if the player actually logs in. |
+| `login.alwaysApplyPremium`, `login.offlineModeWarning.*` | **kept**; online mode comes from `server.is-online-mode`. |
+| `server.proxyMode.*`, `proxy.*` | **parsed only** (D12: proxy channel DEFERRED). |
+| `api.*`, `storage.*`, `database.*`, `messages.*`, `commands.*`, `gui.*` | **kept** with the Java meaning (database types other than FILE are step 07 / N/A). |
+| `pumpkin.selfRefresh` (`TRANSFER`/`NOTICE`), `pumpkin.transferHost`, `pumpkin.transferPort`, `pumpkin.limboWorld` | **new, Pumpkin only.** See `docs/EXPERIMENTS.md` for the recommended default. |

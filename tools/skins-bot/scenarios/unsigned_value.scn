@@ -1,0 +1,8 @@
+# Feasibility experiment 6 (unsigned property): a value without signature is accepted by the server
+# and delivered to the viewer. Companion: unsigned_value.bot2.
+wait 4s
+console tellraw @a "SYNC_A_READY"
+expect_chat "SYNC_B_READY" 30s
+console skinsdebug setraw {bot} UNSIGNEDVALUECCCC
+wait 3s
+expect_no_log "ERROR"

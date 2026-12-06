@@ -1,0 +1,226 @@
+//! Start-up pipeline (plan A3, B2, B3, B5; spec05 §2 / spec09 §1 as far as it applies):
+//! data folder -> config -> locales -> storage (+ migrations) -> connections.
+//!
+//! A failing stage logs the Java-equivalent error and stops there; the plugin stays loaded in the
+//! same half-initialised state Java has (spec05 fact 14): later code checks `with_core` and
+//! degrades. Nothing here panics.
+
+use skins_core::config::{
+    Config, DatabaseType, LogLevel as CfgLevel, apply_post_load_corrections,
+};
+use skins_core::connections::mineskin::{MineSkinLimiter, MineSkinSettings};
+use skins_core::connections::mojang::{MojangSettings, UUID_MOJANG_NEW};
+use skins_core::connections::recommendations::{RecommendationsLoadOutcome, RecommendationsState};
+use skins_core::connections::{MetricsCounter, MojangBatchScheduler, SplitMix64, plugin_user_agent};
+use skins_core::messages::{BUNDLED_LOCALES, LocaleRepository};
+use skins_core::storage::{
+    CooldownStore, FileAdapter, Fs, LogLevel, StorageAdapter, StorageLog,
+};
+use skins_core::utils::RateLimitBackoff;
+use tracing::{debug, error, info, warn};
+
+use crate::fsx::RealFs;
+use crate::state::{Core, state};
+use crate::util::{now_ms, now_secs};
+
+/// Forward structured storage logs to `tracing`.
+pub fn forward_logs(logs: Vec<StorageLog>) {
+    for log in logs {
+        match log.level {
+            LogLevel::Debug => debug!("{}", log.message),
+            LogLevel::Info => info!("{}", log.message),
+            LogLevel::Warning => warn!("{}", log.message),
+            LogLevel::Severe => error!("{}", log.message),
+        }
+    }
+}
+
+/// Load `config.yml` (B2). Returns the typed config after the post-load corrections.
+pub fn load_config(fs: &mut RealFs) -> Config {
+    let text = match fs.read("config.yml") {
+        Ok(Some(bytes)) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Ok(None) => None,
+        Err(e) => {
+            error!("Could not read config.yml: {e}; using the defaults");
+            return Config::default();
+        }
+    };
+
+    let mut cfg = match text {
+        None => {
+            let cfg = Config::default();
+            match fs.write_atomic("config.yml", cfg.render().as_bytes()) {
+                Ok(()) => info!("Created the default config.yml"),
+                Err(e) => error!("Could not write config.yml: {e}"),
+            }
+            cfg
+        }
+        Some(yaml) => match Config::parse(&yaml) {
+            Ok((cfg, report)) => {
+                if report.needs_rewrite {
+                    info!(
+                        "Updating config.yml (migrated or completed keys: {})",
+                        report.defaulted_keys.join(", ")
+                    );
+                    if let Err(e) = fs.write_atomic("config.yml", cfg.render().as_bytes()) {
+                        error!("Could not rewrite config.yml: {e}");
+                    }
+                }
+                cfg
+            }
+            Err(e) => {
+                // Rule R6: never overwrite a file that does not parse.
+                let quarantine = format!("config.yml.corrupt-{}", now_secs());
+                error!("config.yml is not valid YAML ({e}); moved to {quarantine}, using the defaults");
+                if fs.rename("config.yml", &quarantine).is_ok() {
+                    let cfg = Config::default();
+                    let _ = fs.write_atomic("config.yml", cfg.render().as_bytes());
+                    cfg
+                } else {
+                    Config::default()
+                }
+            }
+        },
+    };
+
+    for log in apply_post_load_corrections(&mut cfg, true) {
+        match log.level {
+            CfgLevel::Debug => debug!("{}", log.message),
+            CfgLevel::Info => info!("{}", log.message),
+            CfgLevel::Warn => warn!("{}", log.message),
+        }
+    }
+
+    if cfg.database.db_type != DatabaseType::File {
+        error!(
+            "database.type {} is not supported on Pumpkin: every SQL driver blocks and would stall \
+             the whole server (PARITY D6). Using FILE storage.",
+            cfg.database.db_type.as_str()
+        );
+        cfg.database.db_type = DatabaseType::File;
+    }
+    cfg
+}
+
+/// Load the locale catalogue and the custom overrides (B3, spec07 §5.1).
+pub fn load_locales(fs: &mut RealFs) -> Result<LocaleRepository, String> {
+    let mut repo = LocaleRepository::load_bundled().map_err(|e| e.to_string())?;
+
+    // The repository folder is an export for admins; it is never read back.
+    for (name, content) in BUNDLED_LOCALES {
+        if let Err(e) = fs.write_if_needed(&format!("locales/repository/{name}"), content.as_bytes()) {
+            warn!("Could not export locales/repository/{name}: {e}");
+            break;
+        }
+    }
+    let _ = fs.create_dirs("locales/custom");
+    match fs.list_dir("locales/custom") {
+        Ok(entries) => {
+            let mut announced = false;
+            for entry in entries {
+                if entry.is_dir || !entry.name.ends_with(".json") {
+                    continue;
+                }
+                if !announced {
+                    info!("Found custom translations, loading...");
+                    announced = true;
+                }
+                let path = format!("locales/custom/{}", entry.name);
+                let Ok(Some(bytes)) = fs.read(&path) else {
+                    warn!("Could not read {path}");
+                    continue;
+                };
+                match repo.load_custom_json(&entry.name, &String::from_utf8_lossy(&bytes)) {
+                    Ok(report) => {
+                        for key in &report.unknown_keys {
+                            warn!("Skipping unknown message key {key}");
+                        }
+                        debug!(
+                            "Loaded {} custom message strings for locale {}",
+                            report.loaded_count,
+                            report.locale.map(|l| l.to_string()).unwrap_or_default()
+                        );
+                    }
+                    Err(e) => warn!("Could not load {path}: {e}"),
+                }
+            }
+        }
+        Err(e) => warn!("Could not list locales/custom: {e}"),
+    }
+    Ok(repo)
+}
+
+/// Run the whole pipeline and publish the result into the global state.
+pub fn boot(data_dir: &str) {
+    let st = state();
+    crate::state::set_data_dir(data_dir);
+    let mut fs = RealFs::new(data_dir);
+
+    // 1. data folder
+    if let Err(e) = std::fs::create_dir_all(data_dir) {
+        error!("Data folder {data_dir} is not usable: {e}");
+        return;
+    }
+
+    // 2. config
+    let cfg = load_config(&mut fs);
+
+    // 3. locales
+    match load_locales(&mut fs) {
+        Ok(repo) => *st.locales.lock().unwrap_or_else(|e| e.into_inner()) = Some(repo),
+        Err(e) => {
+            error!("An unexpected error occurred while starting the plugin: locales: {e}");
+            return;
+        }
+    }
+
+    // 4. storage (directories, migrations, indexes)
+    let mut adapter = match FileAdapter::open(fs.clone(), cfg.gui.clone(), now_secs()) {
+        Ok(a) => a,
+        Err(e) => {
+            error!("An unexpected error occurred while starting the plugin: storage: {e}");
+            return;
+        }
+    };
+    forward_logs(adapter.take_logs());
+    match CooldownStore::startup_cleanup(&mut adapter, now_secs()) {
+        Ok(result) => {
+            if result.removed > 0 {
+                debug!("Removed {} expired cooldowns", result.removed);
+            }
+            crate::tick::schedule_cooldown_deletions(
+                result
+                    .scheduled
+                    .into_iter()
+                    .map(|d| (d.delete_at_secs, d.owner, d.group_name))
+                    .collect(),
+            );
+        }
+        Err(e) => warn!("Cooldown cleanup failed: {e}"),
+    }
+    forward_logs(adapter.take_logs());
+
+    // 5. connections
+    let user_agent = plugin_user_agent(env!("CARGO_PKG_VERSION"));
+    let mut rng = SplitMix64::new(u64::try_from(now_ms()).unwrap_or(0));
+    let mut recommendations = RecommendationsState::new();
+    match recommendations.load_from_fs(adapter.fs(), cfg.api.fetch_recommended_skins, &mut rng) {
+        RecommendationsLoadOutcome::Disabled => info!("Fetching recommended skins is disabled."),
+        RecommendationsLoadOutcome::LoadFailed(e) => warn!("Could not load recommendations.json: {e}"),
+        _ => {}
+    }
+    let core = Core {
+        mojang: MojangSettings::from_config(&cfg, user_agent.clone()),
+        mineskin: MineSkinSettings::from_config(&cfg),
+        cfg,
+        adapter,
+        recommendations,
+        backoff: RateLimitBackoff::new(),
+        limiter: MineSkinLimiter::new(),
+        metrics: MetricsCounter::new(),
+        batch: MojangBatchScheduler::new(UUID_MOJANG_NEW, now_ms()),
+        rng,
+        user_agent,
+    };
+    *st.core.lock().unwrap_or_else(|e| e.into_inner()) = Some(core);
+}

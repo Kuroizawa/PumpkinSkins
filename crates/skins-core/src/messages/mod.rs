@@ -8,9 +8,9 @@ pub mod renderer;
 pub mod repository;
 
 pub use component::{ClickEvent, Color, Component, ComponentContent, HoverEvent, NamedColor, Style};
-pub use message::Message;
+pub use message::{Message, PumpkinMessage};
 pub use minimessage::{Placeholder, PlaceholderValue, parse_minimessage};
-pub use renderer::{format_duration_localized, render_message, render_message_required};
+pub use renderer::{format_duration_localized, render_message, render_message_required, render_pumpkin_message};
 pub use repository::{
     BUNDLED_LOCALES, CustomLoadReport, LocaleError, LocaleRepository, get_translation_locale,
 };
@@ -542,5 +542,35 @@ mod tests {
         assert_eq!(format_duration_localized(&repo, &en, 0), "1 second");
         assert_eq!(format_duration_localized(&repo, &en, 65), "1 minute 5 seconds");
         assert_eq!(format_duration_localized(&repo, &en, 2 * 86_400 + 3), "2 days 3 seconds");
+    }
+
+    #[test]
+    fn pumpkin_self_refresh_notice_renders_and_supports_custom_override() {
+        let mut repo = LocaleRepository::load_bundled().expect("bundled");
+        let en = LocaleTag::english();
+
+        let rendered = render_pumpkin_message(&repo, &en, PumpkinMessage::SelfRefreshNotice, &[], false)
+            .expect("default notice");
+        assert!(rendered.to_plain().starts_with("[SkinsRestorer] "));
+        assert!(rendered.to_plain().contains("Rejoin"));
+
+        let no_prefix = render_pumpkin_message(&repo, &en, PumpkinMessage::SelfRefreshNotice, &[], true)
+            .expect("no prefix notice");
+        assert!(!no_prefix.to_plain().starts_with("[SkinsRestorer]"));
+
+        // Custom override via locales/custom/locale_de.json works and is not treated as unknown
+        let report = repo
+            .load_custom_json(
+                "locale_de.json",
+                r#"{"pumpkinskins.self_refresh_notice": "<green>Neu verbinden!"}"#,
+            )
+            .expect("custom override");
+        assert_eq!(report.loaded_count, 1);
+        assert!(report.unknown_keys.is_empty());
+
+        let de = LocaleTag::new("de", None);
+        let de_rendered = render_pumpkin_message(&repo, &de, PumpkinMessage::SelfRefreshNotice, &[], true)
+            .expect("de override");
+        assert_eq!(de_rendered.to_plain(), "Neu verbinden!");
     }
 }
