@@ -18,10 +18,12 @@
 
 pub mod codec;
 pub mod config;
+pub mod connections;
 pub mod error;
 pub mod event;
 pub mod messages;
 pub mod model;
+pub mod storage;
 pub mod utils;
 pub mod uuid_utils;
 pub mod validation;
