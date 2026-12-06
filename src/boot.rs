@@ -224,3 +224,33 @@ pub fn boot(data_dir: &str) {
     };
     *st.core.lock().unwrap_or_else(|e| e.into_inner()) = Some(core);
 }
+
+/// `/sr reload` (spec06 §4.20): `loadConfig`, then `loadLocales`, then `loadStorage`. A failing
+/// stage is logged and the next one still runs.
+pub fn reload() {
+    let dir = crate::state::data_dir();
+    let mut fs = RealFs::new(dir);
+    let cfg = load_config(&mut fs);
+    match load_locales(&mut fs) {
+        Ok(repo) => *state().locales.lock().unwrap_or_else(|e| e.into_inner()) = Some(repo),
+        Err(e) => error!("Failed to load locales: {e}"),
+    }
+    let adapter = match FileAdapter::open(fs.clone(), cfg.gui.clone(), now_secs()) {
+        Ok(mut a) => {
+            forward_logs(a.take_logs());
+            Some(a)
+        }
+        Err(e) => {
+            error!("Failed to load storage: {e}");
+            None
+        }
+    };
+    let _ = crate::state::with_core(|core| {
+        core.mojang = MojangSettings::from_config(&cfg, core.user_agent.clone());
+        core.mineskin = MineSkinSettings::from_config(&cfg);
+        core.cfg = cfg;
+        if let Some(a) = adapter {
+            core.adapter = a;
+        }
+    });
+}

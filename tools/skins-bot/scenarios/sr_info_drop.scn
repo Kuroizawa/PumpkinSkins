@@ -1,0 +1,14 @@
+# Plan 04: /sr info skin, /sr drop skin and /sr info player on a stored custom skin.
+# NETWORK: a dropped skin is searched as a player name afterwards.
+wait 3s
+console skinsdebug setraw {bot} INFODROPVALUEAAAA
+expect_log "raw skin raw_skinsbot" 10s
+console sr info skin raw_skinsbot
+expect_log "Custom Skin: raw_skinsbot" 10s
+console sr info player nope
+expect_log "Enter a player UUID." 5s
+console sr drop skin raw_skinsbot
+expect_log "Removed skin data for raw_skinsbot." 10s
+console sr drop skin raw_skinsbot
+expect_log "not found." 25s
+expect_no_log "ERROR"

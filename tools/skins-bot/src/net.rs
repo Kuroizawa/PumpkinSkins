@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use pumpkin_data::Block;
 use pumpkin_data::BlockStateId;
-use pumpkin_data::data_component_impl::{CustomDataImpl, CustomNameImpl, LoreImpl};
+use pumpkin_data::data_component_impl::{CustomDataImpl, CustomNameImpl, LoreImpl, ProfileImpl};
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
@@ -88,6 +88,8 @@ pub struct ItemInfo {
     pub name: Option<String>,
     pub lore: Vec<String>,
     pub custom_data: Option<String>,
+    /// `profile` component: `textures=<base64 value> signed=<bool>` of the first textures property.
+    pub profile: Option<String>,
     /// Debug text of the first style color found in the custom name / the lore (plan 13 D6: does
     /// styling survive in the item components the server sends?).
     pub name_color: Option<String>,
@@ -124,12 +126,21 @@ impl ItemInfo {
         let custom_data = stack
             .get_data_component::<CustomDataImpl>()
             .map(|c| format!("{:?}", c.data));
+        let profile = stack.get_data_component::<ProfileImpl>().map(|p| {
+            let textures = p.properties.iter().find(|x| x.name == "textures");
+            format!(
+                "textures={} signed={}",
+                textures.map(|t| t.value.as_str()).unwrap_or(""),
+                textures.is_some_and(|t| t.signature.is_some())
+            )
+        });
         Some(Self {
             key: stack.item.registry_key.to_string(),
             count: stack.item_count,
             name,
             lore,
             custom_data,
+            profile,
             name_color,
             lore_color,
         })
@@ -152,6 +163,9 @@ impl ItemInfo {
         }
         if let Some(d) = &self.custom_data {
             s.push_str(&format!(" data={d}"));
+        }
+        if let Some(p) = &self.profile {
+            s.push_str(&format!(" profile=[{p}]"));
         }
         s
     }

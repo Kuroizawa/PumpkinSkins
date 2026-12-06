@@ -2,14 +2,13 @@
 
 use pumpkin_plugin_api::Server;
 use skins_core::model::SkinProperty;
-use skins_core::storage::PlayerStorage;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::apply::apply_skin;
 use crate::jobs::{Kind, Output};
-use crate::state::{with_core, with_marks};
-use crate::util::{now_ms, now_secs, to_wit, value_hash};
+use crate::state::with_marks;
+use crate::util::{now_ms, to_wit, value_hash};
 
 pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
     match (kind, out) {
@@ -25,41 +24,7 @@ pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
             };
             login_resolved(server, uuid, &name, property);
         }
-        (Kind::DebugSet { target, input }, Output::Find(result)) => match result {
-            Ok(Some(found)) => {
-                let stored = with_core(|c| {
-                    PlayerStorage::set_skin_id_of_player(
-                        &mut c.adapter,
-                        target,
-                        found.identifier.clone(),
-                        now_secs(),
-                    );
-                });
-                info!(
-                    "DEBUG set {input}: id={} value={} stored={}",
-                    found.identifier.identifier,
-                    value_hash(&found.property.value),
-                    stored.is_some()
-                );
-                apply_skin(server, target, found.property, true);
-            }
-            Ok(None) => info!("DEBUG set {input}: no skin found"),
-            Err(e) => info!("DEBUG set {input}: failed: {e}"),
-        },
-        (Kind::DebugApply { target }, Output::Login(result)) => {
-            let property = match result {
-                Ok(Some(found)) => found.property,
-                Ok(None) => None,
-                Err(e) => {
-                    info!("DEBUG apply: lookup failed: {e}");
-                    None
-                }
-            };
-            // SharedSkinApplier.applySkin(player): nothing resolved -> the empty skin.
-            let property = property.unwrap_or_else(SkinProperty::empty);
-            info!("DEBUG apply: value={}", value_hash(&property.value));
-            apply_skin(server, target, property, true);
-        }
+        (Kind::Command { id }, out) => crate::commands::on_job(server, id, out),
         (Kind::DebugRefresh { target }, Output::Update(result)) => match result {
             Ok(Some(property)) => {
                 info!("DEBUG refresh: value={}", value_hash(&property.value));

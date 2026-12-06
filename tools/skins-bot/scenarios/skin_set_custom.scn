@@ -1,0 +1,16 @@
+# Plan 04: createcustom (console) + /skin set of the custom skin by a player, message text verbatim,
+# and the second bot sees the new value. OFFLINE: the source skin is injected with setraw
+# (custom skin raw_skinsbot2). Companion: skin_set_custom.bot2.
+wait 4s
+console tellraw @a "SYNC_A_READY"
+expect_chat "SYNC_B_READY" 30s
+console skinsdebug setraw {bot}2 SETCUSTOMVALUEAAAA
+expect_log "raw skin raw_skinsbot2" 10s
+console sr createcustom mine raw_skinsbot2
+expect_log "The skin mine was created." 10s
+console sr setcustomname mine <red>Mine
+expect_log "is now named Mine." 10s
+cmd skin set mine
+expect_chat "Your skin changed." 10s
+wait 4s
+expect_no_log "ERROR"

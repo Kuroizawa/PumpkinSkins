@@ -6,7 +6,10 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use pumpkin_plugin_api::Server;
+use skins_core::commands::perm::{ALL, skin_node};
+use skins_core::commands::{Answer, DispatchCtx, Env, PermSet, Root, Runner, Sender, dispatch};
 use skins_core::config::Config;
+use skins_core::connections::service_checker::ServiceCheckerMachine;
 use skins_core::connections::http::{HttpMethod, build_http_request};
 use skins_core::event::SkinApplyEvent;
 use skins_core::messages::{BUNDLED_LOCALES, Message, PumpkinMessage};
@@ -84,9 +87,75 @@ pub fn run(server: &Server) {
     report("storage_files", storage_files());
     report("limbo_world", limbo_world(server));
     report("tick_budget", tick_budget());
+    report("permission_table", permission_table());
+    report("command_help_renders", command_help_renders());
+    report("sr_reload", sr_reload(server));
 
-    start_network();
+    start_network(server);
     finish_one(); // the synchronous part
+}
+
+/// The permission table: 35 distinct nodes in the plugin namespace, dynamic skin node lower-cased.
+fn permission_table() -> Result<String, String> {
+    let mut nodes: Vec<String> = ALL.iter().map(|p| p.node()).collect();
+    nodes.sort();
+    nodes.dedup();
+    if nodes.len() != ALL.len() || nodes.iter().any(|n| !n.starts_with("PumpkinSkins:")) {
+        return Err(format!("{} distinct nodes", nodes.len()));
+    }
+    if skin_node("Notch") != "PumpkinSkins:skin.notch" {
+        return Err(skin_node("Notch"));
+    }
+    Ok(format!("nodes={}", nodes.len()))
+}
+
+/// `/skin help` as the console: the help machine asks for the permissions and renders lines.
+fn command_help_renders() -> Result<String, String> {
+    let sender = Sender::Console;
+    let has = |_: skins_core::commands::Perm| true;
+    let ctx = DispatchCtx { sender: &sender, online: &[], has: &has, offline_warning_dismissed: false };
+    let parsed = dispatch(Root::Skin, "help", &ctx).map_err(|e| format!("{e:?}"))?;
+    let mut runner = Runner::new(sender, parsed);
+    let help = crate::msg::help_text(&Target::Console);
+    let run = |answer: Answer, runner: &mut Runner| {
+        with_core(|c| {
+            let mut env = Env {
+                cfg: &c.cfg,
+                adapter: &mut c.adapter,
+                recs: &c.recommendations,
+                rng: &mut c.rng,
+                now_secs: now_secs(),
+                online: &[],
+                sender_skin: None,
+                help_text: &help,
+                platform_version: "",
+                plugin_version: env!("CARGO_PKG_VERSION"),
+                commit: "",
+            };
+            runner.step(&mut env, answer)
+        })
+    };
+    let first = run(Answer::Start, &mut runner).ok_or("not initialised")?;
+    if first.need.is_none() {
+        return Err("help did not ask for the permissions".to_string());
+    }
+    let second = run(Answer::Perms(PermSet::new(true)), &mut runner).ok_or("not initialised")?;
+    if second.effects.len() < 5 {
+        return Err(format!("only {} lines", second.effects.len()));
+    }
+    Ok(format!("lines={}", second.effects.len()))
+}
+
+/// `/sr reload` through the real command: the configuration survives a reload.
+fn sr_reload(server: &Server) -> Result<String, String> {
+    let before = with_core(|c| c.cfg.commands.skin_change_cooldown).ok_or("not initialised")?;
+    crate::commands::run_console(server, Root::Sr, "reload");
+    let after = with_core(|c| c.cfg.commands.skin_change_cooldown).ok_or("core lost by the reload")?;
+    if before == after {
+        Ok(format!("skinChangeCooldown={after}"))
+    } else {
+        Err(format!("{before} -> {after}"))
+    }
 }
 
 fn root() -> RealFs {
@@ -325,7 +394,7 @@ fn tick_budget() -> Result<String, String> {
 // Network checks
 // ---------------------------------------------------------------------------------------------
 
-fn start_network() {
+fn start_network(server: &Server) {
     let Some((ua, no_conn)) = with_core(|c| (c.user_agent.clone(), c.cfg.advanced.no_connections)) else {
         report("network_setup", Err("PumpkinSkins is not initialised".to_string()));
         return;
@@ -335,12 +404,18 @@ fn start_network() {
         skip("mojang_profile_lookup", "advanced.noConnections is set");
         return;
     }
+    // The console `/sr status` goes through the real command and the job system.
+    crate::commands::run_console(server, skins_core::commands::Root::Sr, "status");
     match build_http_request(false, HttpMethod::Get, "https://api.mojang.com/", &ua, &[], None, 8_000) {
         Ok(req) => {
             PENDING.fetch_add(1, Ordering::Relaxed);
             jobs::spawn(Kind::Selftest { name: "mojang_https_get" }, Machine::Raw(Some(req)));
         }
         Err(e) => report("mojang_https_get", Err(err(e))),
+    }
+    if let Some(machine) = with_core(|c| ServiceCheckerMachine::new(&mut c.rng)) {
+        PENDING.fetch_add(1, Ordering::Relaxed);
+        jobs::spawn(Kind::Selftest { name: "sr_status" }, Machine::Status(Box::new(machine)));
     }
     PENDING.fetch_add(1, Ordering::Relaxed);
     jobs::spawn(
@@ -378,6 +453,14 @@ pub fn on_job(name: &'static str, out: Output) {
             report(name, Err("Notch was not found".to_string()));
         }
         ("mojang_profile_lookup", Output::PlayerSkin(Err(e))) => skip(name, &e.to_string()),
+        ("sr_status", Output::Status(resp)) => {
+            let good = resp.results.iter().filter(|r| r.success).count();
+            if good > 0 {
+                report(name, Ok(format!("services ok={good}/{}", resp.results.len())));
+            } else {
+                skip(name, "no service answered");
+            }
+        }
         (other, _) => report(other, Err("unexpected output".to_string())),
     }
     finish_one();

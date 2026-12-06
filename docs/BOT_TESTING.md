@@ -15,3 +15,8 @@ second bot `SkinsBot2` at the same time; both sync through chat (`console tellra
 
 Scenarios: `login_stored_skin`, `set_refresh_others` (+bot2), `other_world_hygiene` (+bot2),
 `self_transfer`, `unsigned_value` (+bot2), `set_notch_signed` (+bot2).
+
+Plan 04 (commands): `skin_set_custom` (+bot2), `skin_clear`, `skin_cooldown`, `skin_permissions`,
+`skin_undo_history_favourite`, `skin_url_denied`, `sr_info_drop`, `skull_give` (checks the `profile`
+component of the head), `skin_selector`, `commands_disabled`. `# config:` header keys may be nested
+to any depth. `skin_clear`, `skin_selector` and `sr_info_drop` use the network (Mojang) for a name lookup.

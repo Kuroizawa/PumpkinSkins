@@ -1,0 +1,10 @@
+# Plan 04: /skull get puts a player head with the profile component into the inventory.
+wait 3s
+console op {bot}
+console skinsdebug setraw {bot} eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiY2QifX19
+expect_log "raw skin raw_skinsbot" 10s
+cmd skull get raw_skinsbot
+expect_chat "You received a skull." 10s
+expect_inv player_head 10s
+expect_inv "profile=[textures=eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiYzEyM2RlZjQ1NmFiY2QifX19" 5s
+expect_no_log "ERROR"

@@ -1,0 +1,14 @@
+# Plan 04: the second change inside the cooldown is refused with the Java text; an operator
+# (bypasscooldown) is not.
+wait 3s
+console skinsdebug setraw {bot} COOLDOWNVALUEAAAA
+expect_log "raw skin raw_skinsbot" 10s
+cmd skin set raw_skinsbot
+expect_chat "Your skin changed." 10s
+cmd skin set raw_skinsbot
+expect_chat "You can change your skin again in" 10s
+console op {bot}
+wait 2s
+cmd skin set raw_skinsbot
+expect_chat "Your skin changed." 10s
+expect_no_log "ERROR"

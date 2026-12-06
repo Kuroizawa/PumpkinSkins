@@ -1,0 +1,16 @@
+# Plan 04: the selector forms of /skin clear: name, uuid, undashed uuid, unknown player.
+wait 3s
+console op {bot}
+cmd skin clear Somebody
+expect_chat "Unknown player: Somebody" 10s
+cmd skin clear
+expect_chat "Your skin was cleared." 25s
+cmd skin clear {bot}
+expect_chat "Your skin was cleared." 25s
+cmd skin clear e8d7f74d-3c11-3de9-9d40-814fb0900097
+expect_chat "Your skin was cleared." 25s
+cmd skin clear e8d7f74d3c113de99d40814fb0900097
+expect_chat "Your skin was cleared." 25s
+cmd skin clear +
+expect_chat "Enter at least one target player." 10s
+expect_no_log "ERROR"

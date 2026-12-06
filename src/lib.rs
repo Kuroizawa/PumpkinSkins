@@ -10,6 +10,7 @@
 
 mod apply;
 mod boot;
+mod commands;
 mod complete;
 mod debugcmd;
 mod fsx;
@@ -66,6 +67,7 @@ impl Plugin for PumpkinSkins {
         if let Err(e) = listener::register(&context) {
             error!("Could not register the event handlers: {e}");
         }
+        commands::register(&context);
         debugcmd::register(&context);
         tick::start(&context);
 
@@ -77,6 +79,7 @@ impl Plugin for PumpkinSkins {
         state::state().shutting_down.store(true, Ordering::Relaxed);
         tick::stop();
         jobs::shutdown();
+        commands::shutdown();
         // Storage writes through on every change; nothing else to flush.
         info!("PumpkinSkins {} unloaded", env!("CARGO_PKG_VERSION"));
         Ok(())

@@ -13,11 +13,12 @@ use std::time::{Duration, Instant};
 use pumpkin_plugin_api::Server;
 use skins_core::connections::http::{HttpEvent, HttpRequest, HttpResponse, HttpStep};
 use skins_core::connections::mojang::MojangSettings;
+use skins_core::connections::service_checker::{ServiceCheckResponse, ServiceCheckerMachine};
 use skins_core::error::SkinsError;
 use skins_core::model::{InputDataResult, MojangSkinDataResult, SkinProperty};
 use skins_core::storage::{
-    FindOrCreateSkinDataMachine, GetPlayerSkinMachine, GetSkinForPlayerMachine, PlayerStorageResult,
-    StorageAdapter, StorageLog, UpdatePlayerSkinMachine,
+    CacheUuidLookupMachine, FindOrCreateSkinDataMachine, FindSkinDataMachine, GetPlayerSkinMachine,
+    GetSkinForPlayerMachine, PlayerStorageResult, StorageAdapter, StorageLog, UpdatePlayerSkinMachine,
 };
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -35,10 +36,8 @@ pub const MAX_CONCURRENT_HTTP: usize = http::DEFAULT_MAX_CONCURRENT;
 pub enum Kind {
     /// Login resolution of a player (E1-E3).
     Login { uuid: Uuid, name: String },
-    /// `skinsdebug set`: find/create, store as the player's skin, apply.
-    DebugSet { target: Uuid, input: String },
-    /// `skinsdebug apply`: re-resolve through the login chain and apply.
-    DebugApply { target: Uuid },
+    /// A command waiting for the answer of a job (`crate::commands`).
+    Command { id: u64 },
     /// `skinsdebug refresh`: refresh the premium skin of the player from Mojang, then apply.
     DebugRefresh { target: Uuid },
     /// `skinsdebug http`: raw GET.
@@ -47,11 +46,32 @@ pub enum Kind {
     Selftest { name: &'static str },
 }
 
+/// State of a purge sweep.
+pub struct PurgeJob {
+    target_epoch_seconds: i64,
+    cursor: Option<String>,
+}
+
+impl PurgeJob {
+    #[must_use]
+    pub const fn new(target_epoch_seconds: i64) -> Self {
+        Self { target_epoch_seconds, cursor: None }
+    }
+}
+
+/// Entries inspected per purge step.
+const PURGE_STEP_ITEMS: usize = 200;
+
 pub enum Machine {
     Find(Box<FindOrCreateSkinDataMachine>),
     Login(Box<GetSkinForPlayerMachine>),
     Update(Box<UpdatePlayerSkinMachine>),
     PlayerSkin(Box<GetPlayerSkinMachine>),
+    FindSkin(Box<FindSkinDataMachine>),
+    CacheUuid(Box<CacheUuidLookupMachine>),
+    Status(Box<ServiceCheckerMachine>),
+    /// `/sr purgeolddata`: bounded sweep steps, one per tick.
+    Purge(PurgeJob),
     /// A single plain request (the request is taken on the first step).
     Raw(Option<HttpRequest>),
 }
@@ -62,6 +82,10 @@ pub enum Output {
     Login(Result<Option<PlayerStorageResult>, SkinsError>),
     Update(Result<Option<SkinProperty>, SkinsError>),
     PlayerSkin(Result<Option<MojangSkinDataResult>, SkinsError>),
+    FindSkin(Option<InputDataResult>),
+    CacheUuid(Result<Option<Uuid>, SkinsError>),
+    Status(ServiceCheckResponse),
+    Purge(bool),
     Raw(Result<HttpResponse, String>),
 }
 
@@ -218,6 +242,37 @@ fn step_machine(
             logs.append(&mut m.take_logs());
             from_step(step, Output::PlayerSkin)
         }
+        Machine::FindSkin(m) => {
+            let step = m.step(event, adapter, &cfg.storage, mojang, backoff, metrics, secs, ms);
+            logs.append(&mut m.take_logs());
+            from_step(step, Output::FindSkin)
+        }
+        Machine::CacheUuid(m) => {
+            let step = m.step(event, adapter, &cfg.storage, mojang, backoff, metrics, secs, ms);
+            logs.append(&mut m.take_logs());
+            from_step(step, Output::CacheUuid)
+        }
+        Machine::Status(m) => {
+            let step = m.step(event, mojang, backoff, metrics, ms);
+            from_step(step, Output::Status)
+        }
+        Machine::Purge(p) => {
+            adapter.set_now_secs(secs);
+            match adapter.purge_stored_old_skins_step(
+                p.target_epoch_seconds,
+                p.cursor.as_deref(),
+                PURGE_STEP_ITEMS,
+            ) {
+                Ok(r) => match r.next_cursor {
+                    None => Stepped::Done(Output::Purge(true)),
+                    Some(next) => {
+                        p.cursor = Some(next);
+                        Stepped::Wait(ms.saturating_add(1))
+                    }
+                },
+                Err(_) => Stepped::Done(Output::Purge(false)),
+            }
+        }
         Machine::Raw(request) => match event {
             HttpEvent::Wake => match request.take() {
                 Some(r) => Stepped::Request(r),
@@ -292,6 +347,10 @@ fn failed_output(machine: &Machine) -> Output {
         Machine::Login(_) => Output::Login(Err(err())),
         Machine::Update(_) => Output::Update(Err(err())),
         Machine::PlayerSkin(_) => Output::PlayerSkin(Err(err())),
+        Machine::FindSkin(_) => Output::FindSkin(None),
+        Machine::CacheUuid(_) => Output::CacheUuid(Err(err())),
+        Machine::Status(_) => Output::Status(ServiceCheckResponse { results: Vec::new() }),
+        Machine::Purge(_) => Output::Purge(false),
         Machine::Raw(_) => Output::Raw(Err("PumpkinSkins is not initialised".to_string())),
     }
 }

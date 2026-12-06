@@ -1,0 +1,10 @@
+# Plan 04: /skin clear removes the stored skin and answers with the Java text.
+# NETWORK: clearing re-resolves the default skin of the bot's name through Mojang.
+wait 3s
+console skinsdebug setraw {bot} CLEARVALUEAAAA
+expect_log "raw skin raw_skinsbot" 10s
+cmd skin clear
+expect_chat "Your skin was cleared." 25s
+console sr info player 00000000-0000-0000-0000-000000000001
+expect_log "This player has no assigned skin." 5s
+expect_no_log "ERROR"

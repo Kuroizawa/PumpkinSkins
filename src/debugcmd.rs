@@ -11,18 +11,20 @@ use pumpkin_plugin_api::permission::{Permission, PermissionDefault, PermissionLe
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::text::TextComponent;
 use pumpkin_plugin_api::{Context, Server};
+use skins_core::commands::Root;
 use skins_core::config::SelfRefresh;
 use skins_core::connections::http::{HttpMethod, build_http_request};
 use skins_core::model::SkinIdentifier;
 use skins_core::model::SkinProperty;
 use skins_core::storage::{
-    FindOrCreateSkinDataMachine, GetSkinForPlayerMachine, PlayerStorage, SkinStorage,
+    PlayerStorage, SkinStorage,
     UpdatePlayerSkinMachine,
 };
 use tracing::info;
 use uuid::Uuid;
 
 use crate::apply;
+use crate::commands;
 use crate::jobs::{self, Kind, Machine};
 use crate::state::{limbo_name, with_core, with_jobs, with_marks, with_sched};
 use crate::util::{now_secs, to_uuid, value_hash};
@@ -94,15 +96,13 @@ fn cmd_http(sender: &CommandSender, _server: &Server, args: &ConsumedArgs) -> Re
     Ok(1)
 }
 
+/// `set <player> <input>`: the real `/skin set <input> <player>` handler, run as the console.
 fn cmd_set(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
     let input = simple(args, "input");
-    let uuid = to_uuid(player.get_id());
-    jobs::spawn(
-        Kind::DebugSet { target: uuid, input: input.clone() },
-        Machine::Find(Box::new(FindOrCreateSkinDataMachine::new(input.clone(), None))),
-    );
     say(sender, &format!("resolving '{input}' for {}", player.get_name()));
+    let line = format!("set {} {}", commands::quote(&input), player.get_name());
+    commands::run_console(server, Root::Skin, &line);
     Ok(1)
 }
 
@@ -132,32 +132,19 @@ fn cmd_setraw(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> R
     Ok(1)
 }
 
-fn login_job(server: &Server, kind_target: &Player, clear: bool) -> Result<(), CommandError> {
-    let uuid = to_uuid(kind_target.get_id());
-    let name = kind_target.get_name();
-    if clear {
-        with_core(|c| PlayerStorage::remove_skin_id_of_player(&mut c.adapter, uuid, now_secs()))
-            .ok_or_else(|| fail("PumpkinSkins is not initialised."))?;
-    }
-    let _ = server;
-    jobs::spawn(
-        Kind::DebugApply { target: uuid },
-        Machine::Login(Box::new(GetSkinForPlayerMachine::for_property(uuid, name, false, false))),
-    );
-    Ok(())
-}
-
+/// `clear <player>`: the real `/skin clear <player>` handler, run as the console.
 fn cmd_clear(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
-    login_job(server, &player, true)?;
-    say(sender, &format!("cleared the stored skin of {}", player.get_name()));
+    say(sender, &format!("clearing the stored skin of {}", player.get_name()));
+    commands::run_console(server, Root::Skin, &format!("clear {}", player.get_name()));
     Ok(1)
 }
 
+/// `apply <player>`: the real `/sr applyskin <player>` handler, run as the console.
 fn cmd_apply(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
-    login_job(server, &player, false)?;
     say(sender, &format!("re-resolving the skin of {}", player.get_name()));
+    commands::run_console(server, Root::Sr, &format!("applyskin {}", player.get_name()));
     Ok(1)
 }
 

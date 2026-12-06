@@ -17,6 +17,7 @@
 )]
 
 pub mod codec;
+pub mod commands;
 pub mod config;
 pub mod connections;
 pub mod error;

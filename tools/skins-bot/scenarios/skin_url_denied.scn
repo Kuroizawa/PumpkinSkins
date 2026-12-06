@@ -1,0 +1,9 @@
+# Plan 04: with restrictSkinUrls enabled a URL of another domain is refused before any lookup; an
+# invalid URL is rejected with the upload hint.
+# config: commands.restrictSkinUrls.enabled=true
+wait 3s
+cmd skin set https://evil.example.invalid/skin.png
+expect_chat "The administrator does not allow skin URLs from this domain." 10s
+cmd skin url notaurl
+expect_chat "The skin URL or file format is invalid." 10s
+expect_no_log "ERROR"

@@ -1,0 +1,17 @@
+# Plan 04: a non-operator is refused admin commands and commands on other players with the Cloud
+# text; after /op the same commands work.
+wait 3s
+cmd sr reload
+expect_chat "I'm sorry, but you do not have permission to perform this command." 10s
+expect_no_log "reloaded"
+cmd skin set raw_skinsbot Somebody
+expect_chat "I'm sorry, but you do not have permission to perform this command." 10s
+cmd skin clear Somebody
+expect_chat "I'm sorry, but you do not have permission to perform this command." 10s
+console op {bot}
+wait 2s
+cmd sr reload
+expect_chat "The configuration and locale files were reloaded." 10s
+cmd skin set raw_skinsbot Somebody
+expect_chat "Unknown player: Somebody" 10s
+expect_no_log "ERROR"

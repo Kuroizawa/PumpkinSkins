@@ -121,12 +121,23 @@ write_scenario_config() {
     lines="$(printf 'pumpkin.transferPort=%s\n%s' "$PORT" "$lines")"
   fi
   mkdir -p "$dir"
-  # dotted key -> nested YAML (two levels: section.key); the plugin completes every missing key.
+  # dotted key -> nested YAML (any depth); the plugin completes every missing key.
   printf '%s\n' "$lines" | awk -F= 'NF>=2 {
-      key=$1; val=substr($0, length($1)+2); n=split(key, parts, ".");
-      print parts[1] "\t" parts[2] "\t" val }' \
+      key=$1; val=substr($0, length($1)+2); print key "\t" val }' \
     | sort -s -t "$(printf '\t')" -k1,1 \
-    | awk -F'\t' '$1!=cur { cur=$1; print cur ":" } { print "    " $2 ": " $3 }' > "$dir/config.yml"
+    | awk -F'\t' '{
+        n=split($1, p, "."); changed=0;
+        for (i=1; i<n; i++) {
+          if (changed || p[i] != prev[i]) {
+            changed=1; ind=""; for (k=1; k<i; k++) ind=ind "    ";
+            print ind p[i] ":"
+          }
+        }
+        ind=""; for (k=1; k<n; k++) ind=ind "    ";
+        print ind p[n] ": " $2;
+        for (i=1; i<=n; i++) prev[i]=p[i];
+        for (i=n; i<=8; i++) if (i>=n) prev[i]="";
+      }' > "$dir/config.yml"
   echo "   scenario config -> plugins/data/PumpkinSkins/config.yml: $(tr '\n' ' ' < "$dir/config.yml")"
 }
 
