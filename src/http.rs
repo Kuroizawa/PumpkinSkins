@@ -96,6 +96,11 @@ pub fn poll(id: u64) -> Poll {
     with_client(|c| c.poll(id))
 }
 
+/// Abort one request (its resources are dropped child before parent).
+pub fn cancel(id: u64) {
+    with_client(|c| c.active.retain(|a| a.id != id));
+}
+
 /// Abort everything (plugin unload).
 pub fn cancel_all() {
     with_client(|c| c.active.clear());

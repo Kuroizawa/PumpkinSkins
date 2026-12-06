@@ -77,14 +77,27 @@ impl Fs for RealFs {
         let mut tmp_name = full.as_os_str().to_os_string();
         tmp_name.push(".tmp");
         let tmp = PathBuf::from(tmp_name);
-        std::fs::write(&tmp, data).map_err(|e| io_err(&e, path))?;
+        if let Err(e) = std::fs::write(&tmp, data) {
+            // Full disk or unwritable folder: the old file was never touched, but a partial
+            // temporary file must not stay behind (it would show up in directory sweeps).
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io_err(&e, path));
+        }
         match std::fs::rename(&tmp, &full) {
             Ok(()) => Ok(()),
             Err(e) => {
                 if !RENAME_WARNED.swap(true, Ordering::Relaxed) {
                     warn!("rename is not available on the data folder ({e}); writing files directly");
                 }
+                // The direct write truncates first: keep the old bytes so that a failure (full
+                // disk) can put them back instead of leaving a truncated file.
+                let old = std::fs::read(&full).ok();
                 let direct = std::fs::write(&full, data).map_err(|e2| io_err(&e2, path));
+                if direct.is_err()
+                    && let Some(old) = old
+                {
+                    let _ = std::fs::write(&full, old);
+                }
                 let _ = std::fs::remove_file(&tmp);
                 direct
             }

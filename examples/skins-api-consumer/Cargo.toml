@@ -1,0 +1,24 @@
+# Example consumer of the PumpkinSkins plugin API (docs/API.md): a plugin that talks to PumpkinSkins
+# over Pumpkin IPC. It is not part of the main workspace; build it with
+#   cargo build --release --manifest-path examples/skins-api-consumer/Cargo.toml
+[workspace]
+
+[package]
+name = "skins-api-consumer"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Example plugin that uses the PumpkinSkins plugin API over IPC."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.2.2+26.3-26.60" }
+tracing = "0.1"
+
+[profile.release]
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

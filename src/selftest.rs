@@ -40,6 +40,7 @@ static OK: AtomicU32 = AtomicU32::new(0);
 static FAIL: AtomicU32 = AtomicU32::new(0);
 static SKIP: AtomicU32 = AtomicU32::new(0);
 /// Network jobs still running (plus 1 while the synchronous part runs).
+static COLD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static PENDING: AtomicU32 = AtomicU32::new(0);
 
 fn report(name: &str, result: Result<String, String>) {
@@ -90,12 +91,14 @@ pub fn run(server: &Server) {
     report("sound_key", sound_key());
     report("apply_event", apply_event());
     report("storage_files", storage_files());
+    report("storage_write_failure", storage_write_failure());
     report("limbo_world", limbo_world(server));
     report("tick_budget", tick_budget());
     report("permission_table", permission_table());
     report("command_help_renders", command_help_renders());
     report("sr_reload", sr_reload(server));
     report("gui_page_live", gui_page_live());
+    report("gui_page_5000", gui_page_5000());
     report("recommendations_disabled", recommendations_disabled());
     report("recommendations_seeded", recommendations_seeded());
     report("recommendations_live", recommendations_live());
@@ -377,6 +380,35 @@ fn storage_files() -> Result<String, String> {
     Ok("player,history,favourite,playerskin,url,urlindex,custom,cache,cooldown".to_string())
 }
 
+/// C1 on the real file system: a write that fails must leave the old file as it was and no
+/// temporary file behind. The failure is made by a directory squatting on the temporary name and
+/// by a regular file where a folder is needed.
+fn storage_write_failure() -> Result<String, String> {
+    use skins_core::storage::Fs;
+    let dir = format!("{}/selftest/failure", data_dir());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let mut fs = RealFs::new(dir.clone());
+    fs.write_atomic("good.json", b"{\"old\":true}").map_err(err)?;
+    std::fs::create_dir_all(format!("{dir}/good.json.tmp")).map_err(err)?;
+    if fs.write_atomic("good.json", b"{\"new\":true}").is_ok() {
+        return Err("write over a squatted temporary name succeeded".to_string());
+    }
+    let kept = std::fs::read_to_string(format!("{dir}/good.json")).map_err(err)?;
+    if kept != "{\"old\":true}" {
+        return Err(format!("old file changed: {kept}"));
+    }
+    std::fs::write(format!("{dir}/blocker"), b"x").map_err(err)?;
+    if fs.write_atomic("blocker/inside.json", b"{}").is_ok() {
+        return Err("write below a regular file succeeded".to_string());
+    }
+    if !std::fs::metadata(format!("{dir}/blocker")).is_ok_and(|m| m.is_file()) {
+        return Err("the blocking file was damaged".to_string());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok("old file intact, no temporary file left".to_string())
+}
+
 fn limbo_world(server: &Server) -> Result<String, String> {
     match limbo_name() {
         Some(name) => {
@@ -516,6 +548,60 @@ fn gui_page_live() -> Result<String, String> {
         return Err(format!("MAIN page 0: {heads} heads, slots {:?}", inv.items.keys().collect::<Vec<_>>()));
     }
     Ok(format!("select_slots=4 main_heads={heads}"))
+}
+
+/// A7: page assembly with 5 000 custom skins on an in-memory store. A GUI page is built by two
+/// storage passes (permissions recorded, then resolved) plus the layout; the whole thing must
+/// stay under 5 ms. Prints the measured times.
+fn gui_page_5000() -> Result<String, String> {
+    let player = Uuid::from_u128(0x5e1f_7e57_0000_4000_8000_0000_0000_0005);
+    let cfg = Config::default();
+    let mut a = FileAdapter::open(MemFs::new(), cfg.gui.clone(), now_secs()).map_err(err)?;
+    for i in 0..5000u32 {
+        SkinStorage::set_custom_skin_data(
+            &mut a,
+            &format!("custom{i:05}"),
+            SkinProperty::of(
+                skins_core::model::base64_encode(&format!(
+                    r#"{{"textures":{{"SKIN":{{"url":"https://textures.minecraft.net/texture/{i:064x}"}}}}}}"#
+                )),
+                "c2ln",
+            ),
+        );
+    }
+    let now = now_secs();
+    let recs = RecommendationsState::new();
+    let locale = skins_core::utils::LocaleTag::english();
+    let (pass, total, heads) = crate::state::with_locales(|repo| {
+        let one = |a: &mut FileAdapter<MemFs>| {
+            gui_storage_get_page(
+                player, &locale, repo, &cfg, a, &recs, &AllowAllPermissions, 0, PageType::Main, now,
+            )
+        };
+        // Warm up (first access builds the sorted indexes), then measure.
+        let cold_start = std::time::Instant::now();
+        let _ = one(&mut a);
+        COLD_US.store(u64::try_from(cold_start.elapsed().as_micros()).unwrap_or(u64::MAX), Ordering::Relaxed);
+        let start = std::time::Instant::now();
+        let info = one(&mut a);
+        let pass = start.elapsed();
+        let built_start = std::time::Instant::now();
+        let _built = create_gui_page(repo, &locale, cfg.messages.disable_prefix, &info);
+        let layout = built_start.elapsed();
+        let _ = one(&mut a);
+        let second = start.elapsed();
+        (pass, second.saturating_add(layout), info.skin_list.len())
+    })
+    .ok_or("no locales")?;
+    let pass_us = pass.as_micros();
+    let total_us = total.as_micros();
+    if total_us > 5000 {
+        return Err(format!("page assembly {total_us} us (one pass {pass_us} us) > 5000 us, heads={heads}"));
+    }
+    Ok(format!(
+        "cold_first_pass_us={} one_pass_us={pass_us} two_passes_and_layout_us={total_us} heads={heads}",
+        COLD_US.load(Ordering::Relaxed)
+    ))
 }
 
 fn seeded_json() -> &'static str {

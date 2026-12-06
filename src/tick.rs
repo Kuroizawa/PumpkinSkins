@@ -36,6 +36,14 @@ pub enum Later {
     Notice { uuid: Uuid },
     /// A player who joined inside the limbo world is sent home.
     LimboRescue { uuid: Uuid },
+    /// The offline-mode skin warning of a player who just joined (spec09 §1.11).
+    OfflineWarning { uuid: Uuid },
+    /// Put a player back onto the vehicle they were dismounted from (spec09 §3.7).
+    Remount { uuid: Uuid, vehicle: Uuid, world: String, tries: u8 },
+    /// `apply_skin_property` / `apply_skin_identifier` of the plugin API (needs the server handle).
+    IpcApply { uuid: Uuid, property: skins_core::model::SkinProperty },
+    /// `apply_skin` of the plugin API: resolve the skin of the player, then apply it.
+    IpcResolve { uuid: Uuid },
     /// A refresh that had to wait (player dead / not ready yet).
     RetryRefresh { uuid: Uuid, tries: u8 },
     /// The actions of a GUI click (`GUIActionListener.handle`, run after the click event).

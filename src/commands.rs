@@ -302,14 +302,18 @@ fn resolve_perms(server: &Server, sender: &Sender, nodes: &[String]) -> Option<P
     }
 }
 
-fn dump_request() -> Option<skins_core::connections::http::HttpRequest> {
+/// The platform section of the dump (A6): what the host exposes is the server version, and with
+/// the `sys.info.os` permission the operating system. The plugin list is not available through
+/// the API (PARITY A6), so it only holds this plugin.
+fn dump_request(server: &Server) -> Option<skins_core::connections::http::HttpRequest> {
+    let sys = server.get_sys_info();
     with_core(|c| {
         let info = DumpInfo {
             build_info: DumpBuildInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
-                commit: option_env!("PUMPKINSKINS_COMMIT").unwrap_or("unknown").to_string(),
-                branch: "unknown".to_string(),
-                build_time: "unknown".to_string(),
+                commit: env!("PUMPKINSKINS_COMMIT").to_string(),
+                branch: env!("PUMPKINSKINS_BRANCH").to_string(),
+                build_time: env!("PUMPKINSKINS_BUILD_TIME").to_string(),
                 ci_name: "unknown".to_string(),
                 ci_build_number: "unknown".to_string(),
             },
@@ -322,7 +326,7 @@ fn dump_request() -> Option<skins_core::connections::http::HttpRequest> {
             platform_info: DumpPlatformInfo {
                 platform_name: "Pumpkin".to_string(),
                 platform_vendor: "Pumpkin MC".to_string(),
-                platform_version: String::new(),
+                platform_version: sys.pumpkin_version.clone(),
                 plugins: vec![DumpPluginEntry {
                     enabled: true,
                     id: "PumpkinSkins".to_string(),
@@ -334,8 +338,8 @@ fn dump_request() -> Option<skins_core::connections::http::HttpRequest> {
                 }],
             },
             os_info: DumpOsInfo {
-                name: std::env::consts::OS.to_string(),
-                version: String::new(),
+                name: sys.os_name.clone().unwrap_or_else(|| std::env::consts::OS.to_string()),
+                version: sys.os_version.clone().unwrap_or_default(),
                 arch: std::env::consts::ARCH.to_string(),
             },
         };
@@ -383,7 +387,7 @@ fn start_need(server: &Server, id: u64, sender: &Sender, need: Need) -> Next {
             }
             None => Next::Abort,
         },
-        Need::Dump => match dump_request() {
+        Need::Dump => match dump_request(server) {
             Some(req) => {
                 jobs::spawn(kind, Machine::Raw(Some(req)));
                 Next::Spawned
@@ -460,7 +464,7 @@ fn drive(server: &Server, mut active: Active, mut answer: Answer) {
                 help_text: &help_text,
                 platform_version: &platform_version,
                 plugin_version: env!("CARGO_PKG_VERSION"),
-                commit: option_env!("PUMPKINSKINS_COMMIT").unwrap_or("unknown"),
+                commit: env!("PUMPKINSKINS_COMMIT"),
             };
             let out = runner.step(&mut env, step_answer);
             let logs = env.adapter.take_logs();

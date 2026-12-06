@@ -16,6 +16,7 @@ mod debugcmd;
 mod fsx;
 mod gui;
 mod http;
+mod ipc;
 mod jobs;
 mod listener;
 mod msg;
@@ -49,6 +50,8 @@ impl Plugin for PumpkinSkins {
                 permissions::HTTP_OUTBOUND.into(),
                 permissions::FS_READ_DATA.into(),
                 permissions::FS_WRITE_DATA.into(),
+                // `/sr dump` reports the operating system (`server.get-sys-info`).
+                permissions::SYS_INFO_OS.into(),
             ],
         }
     }
@@ -80,11 +83,35 @@ impl Plugin for PumpkinSkins {
         Ok(())
     }
 
-    fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+    fn handle_ipc_message(
+        &self,
+        sender: String,
+        message: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        Ok(ipc::handle(&sender, &message))
+    }
+
+    fn on_unload(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         state::state().shutting_down.store(true, Ordering::Relaxed);
         tick::stop();
+        // Players parked in the limbo world go home first, then the world is unloaded (A3).
+        let server = context.get_server();
+        if let Some(limbo) = state::limbo_name() {
+            // Live trips are abandoned: their origin is where the rescue sends the player.
+            state::with_marks(|m| {
+                let trips: Vec<_> = m.trips.drain().collect();
+                m.lost.extend(trips);
+            });
+            for player in server.get_all_players() {
+                if player.get_world().get_name() == limbo {
+                    apply::rescue_from_limbo(&server, util::to_uuid(player.get_id()));
+                }
+            }
+        }
+        worlds::teardown(&server);
         jobs::shutdown();
         commands::shutdown();
+        ipc::shutdown();
         gui::shutdown();
         // Storage writes through on every change; nothing else to flush.
         info!("PumpkinSkins {} unloaded", env!("CARGO_PKG_VERSION"));

@@ -153,7 +153,21 @@ write_scenario_files() {
   done
 }
 
-prepare_scenario_plugins() { return 0; }
+# A `# plugins:` entry below examples/ is built on demand (an example consumer plugin of the API).
+prepare_scenario_plugins() {
+  local scn="$1" list p dir
+  list="$({ grep -E '^#[[:space:]]*plugins:' "$scn" || true; } | sed -E 's/^#[[:space:]]*plugins:[[:space:]]*//')"
+  for p in $list; do
+    case "$p" in examples/*) ;; *) continue ;; esac
+    dir="$ROOT/$(echo "$p" | cut -d/ -f1-2)"
+    [ "$build" = 1 ] || [ ! -f "$ROOT/$p" ] || continue
+    echo "== building the example plugin ${dir#"$ROOT"/}"
+    if ! ( cd "$dir" && cargo build --release > "$ROOT/target/example-build.log" 2>&1 ); then
+      echo "BUILD FAILED: example plugin (log: target/example-build.log)"; tail -20 "$ROOT/target/example-build.log"; return 1
+    fi
+  done
+  return 0
+}
 
 copy_scenario_plugins() {
   local scn="$1" list p

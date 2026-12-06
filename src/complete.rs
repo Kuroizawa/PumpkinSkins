@@ -24,6 +24,14 @@ pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
             };
             login_resolved(server, uuid, &name, property);
         }
+        (Kind::IpcApply { uuid }, Output::Login(result)) => {
+            // `SharedSkinApplier.applySkin(player)`: the result, or EMPTY_SKIN when nothing resolves.
+            let property = match result {
+                Ok(Some(found)) => found.property,
+                _ => None,
+            };
+            apply_skin(server, uuid, property.unwrap_or_else(SkinProperty::empty), true);
+        }
         (Kind::Command { id }, out) => crate::commands::on_job(server, id, out),
         (Kind::DebugRefresh { target }, Output::Update(result)) => match result {
             Ok(Some(property)) => {

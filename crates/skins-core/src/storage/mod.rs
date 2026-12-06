@@ -10,6 +10,8 @@ pub mod fs;
 pub mod gui_storage;
 pub mod hardcoded;
 pub mod player_storage;
+#[cfg(test)]
+mod robustness;
 pub mod skin_storage;
 
 use std::fmt;

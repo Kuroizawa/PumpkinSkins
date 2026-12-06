@@ -33,3 +33,11 @@ recommendations fixture `gui_recs_30.json`), `gui_recommendations`, `gui_favouri
 `raw_<name>`, so it shows up in the GUI) + `sr createcustom` + `sr setcustomname`; the recommendations
 feed is kept offline with `api.fetchRecommendedSkins=false` or `advanced.noConnections=true`.
 Known issue measured, not in the suite: `docs/port/findings/gui_stale_close.scn.txt`.
+
+## Plugin-to-plugin scenarios (plan 06)
+
+`# plugins:` header entries under `examples/` are built on demand by `scripts/bot-test.sh`
+(`api_ipc.scn` uses `examples/skins-api-consumer`). In `console` lines JSON needs `\"` for quotes
+and `} }` instead of `}}` (the parser rejects doubled braces). `offline_warning.scn` checks the
+offline-mode warning on join; scenarios that assert on chat silence disable it with
+`# config: login.offlineModeWarning.enabled=false`.

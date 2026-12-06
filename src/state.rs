@@ -3,7 +3,7 @@
 //! Rule R2: a guard obtained from any accessor here is never kept across a host call or a `wasi`
 //! call; accessors take closures that must not call the host.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -54,6 +54,9 @@ pub struct Marks {
     pub guis: HashMap<Uuid, crate::gui::Open>,
     /// Screens opened for a player through this plugin (a guess of the server's sync id).
     pub gui_opens: HashMap<Uuid, u32>,
+    /// Players that logged in without online properties and still await the offline-mode warning
+    /// (`OfflineModeWarningService.pendingWarnings`).
+    pub pending_warnings: HashSet<Uuid>,
     /// Counters for `skinsdebug info` and the experiments.
     pub round_trips_done: u64,
     pub transfers_done: u64,

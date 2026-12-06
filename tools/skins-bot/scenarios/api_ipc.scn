@@ -1,0 +1,41 @@
+# Plan 06 D1: the plugin API over IPC, driven by the example consumer plugin (examples/skins-api-consumer).
+# OFFLINE. Storage operations, apply by identifier, the apply event (pass, cancel, replace) and
+# malformed requests.
+# plugins: examples/skins-api-consumer/target/wasm32-wasip2/release/skins_api_consumer.wasm
+wait 3s
+console "skinsapi send {\"op\":\"version\"}"
+expect_log "\"plugin\":\"PumpkinSkins\"" 5s
+console "skinsapi send {\"op\":\"zzz\"}"
+expect_log "unknown op" 5s
+console "skinsapi send {\"op\":\"get_skin_id_of_player\",\"uuid\":\"nope\"}"
+expect_log "is not a UUID" 5s
+console "skinsapi send {\"op\":\"set_custom_skin_data\",\"name\":\"Knight\",\"property\":{\"value\":\"IPCKNIGHTVALUEAAAA\",\"signature\":\"\"} }"
+expect_log "API-REPLY {\"ok\":true}" 5s
+console "skinsapi send {\"op\":\"get_skin_data_by_identifier\",\"skin\":{\"identifier\":\"knight\",\"type\":\"CUSTOM\"} }"
+expect_log "\"value\":\"IPCKNIGHTVALUEAAAA\"" 5s
+console "skinsapi send {\"op\":\"set_skin_id_of_player\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\",\"skin\":{\"identifier\":\"knight\",\"type\":\"CUSTOM\"} }"
+expect_log "API-REPLY {\"ok\":true}" 5s
+console "skinsapi send {\"op\":\"get_skin_of_player\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\"}"
+expect_log "\"property\":{\"signature\":\"\",\"value\":\"IPCKNIGHTVALUEAAAA\"}" 5s
+console skinsapi subscribe
+expect_log "API-REPLY {\"ok\":true}" 5s
+console "skinsapi send {\"op\":\"apply_skin_identifier\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\",\"skin\":{\"identifier\":\"knight\",\"type\":\"CUSTOM\"} }"
+expect_log "\"found\":true" 5s
+expect_log "API-EVENT {\"cancelled\":false,\"event\":\"skin_apply\"" 5s
+expect_log "APPLY {bot} value=6f21850c8ce8" 5s
+console "skinsapi send {\"op\":\"apply_skin_identifier\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\",\"skin\":{\"identifier\":\"nobody\",\"type\":\"CUSTOM\"} }"
+expect_log "\"found\":false" 5s
+console skinsapi mode replace:IPCREPLACEDVALUEAAAA
+wait 3s
+console "skinsapi send {\"op\":\"apply_skin_property\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\",\"property\":{\"value\":\"IPCKNIGHTVALUEAAAA\",\"signature\":\"\"} }"
+expect_log "APPLY {bot} value=0b4f55bd230d" 5s
+console skinsapi mode cancel
+wait 3s
+console "skinsapi send {\"op\":\"apply_skin_property\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\",\"property\":{\"value\":\"IPCKNIGHTVALUEAAAA\",\"signature\":\"\"} }"
+expect_log "APPLY-CANCELLED e8d7f74d-3c11-3de9-9d40-814fb0900097" 5s
+console skinsapi unsubscribe
+wait 3s
+console "skinsapi send {\"op\":\"remove_skin_id_of_player\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\"}"
+console "skinsapi send {\"op\":\"get_skin_id_of_player\",\"uuid\":\"e8d7f74d-3c11-3de9-9d40-814fb0900097\"}"
+expect_log "\"skin\":null" 5s
+expect_no_log "ERROR"

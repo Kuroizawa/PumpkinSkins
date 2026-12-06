@@ -52,15 +52,40 @@ Every key is parsed and written back unchanged (config parity). Keys that name a
 | Key | Pumpkin meaning |
 |---|---|
 | `advanced.teleportRefresh` | **no-op.** The refresh is always the world round trip (others) plus `pumpkin.selfRefresh` (self); no teleport-based variant exists. Logged once at debug level when `true`. |
-| `server.dismountPlayerOnSkinUpdate`, `server.remountPlayerOnSkinUpdate`, `server.dismountPassengersOnSkinUpdate` | **no-op.** WIT v0.1 has no vehicle/passenger API (no dismount, no passenger list). The round trip changes world; the server detaches riders itself. |
+| `server.dismountPlayerOnSkinUpdate`, `server.remountPlayerOnSkinUpdate`, `server.dismountPassengersOnSkinUpdate` | **kept (step 06 A2).** WIT v0.1 does have `entity.get_vehicle` / `remove_passenger` / `add_passenger` / `get_passengers`; apply dismounts, remounts later (bounded wait while a trip is live). |
 | `server.resourcePackFix` | **no-op.** The Paper resource-pack race it works around does not exist; a TRANSFER reconnect re-sends the pack like any join. |
 | `server.sound.enabled`, `server.sound.value` | **kept.** The Bukkit sound name (`ENTITY_PLAYER_TELEPORT, 0.7`) is mapped to a namespaced key (`minecraft:entity.player.teleport`) and played with `play_custom_sound`. |
 | `advanced.enablePaperJoinListener` | **no-op.** The login hook is always `AsyncPlayerPreLoginEvent` + `PlayerLoginEvent`. |
 | `advanced.disableOnJoinSkins` | **kept** (no skin resolution at login). |
 | `advanced.noConnections` | **kept** (every HTTP request is refused with the same error as in Java). |
 | `advanced.playerHeadChatObjects` | **no-op** until step 06 decides on chat objects. |
-| `login.noSkinIfLoginCanceled` | **limited.** Another plugin cancelling the login cannot be seen at pre-login; the skin is resolved anyway and only applied if the player actually logs in. |
+| `login.noSkinIfLoginCanceled` | **kept (step 06 A1).** The pre-login event is non-blocking and sees the final `cancelled` flag; the login event re-checks. |
 | `login.alwaysApplyPremium`, `login.offlineModeWarning.*` | **kept**; online mode comes from `server.is-online-mode`. |
 | `server.proxyMode.*`, `proxy.*` | **parsed only** (D12: proxy channel DEFERRED). |
 | `api.*`, `storage.*`, `database.*`, `messages.*`, `commands.*`, `gui.*` | **kept** with the Java meaning (database types other than FILE are step 07 / N/A). |
 | `pumpkin.selfRefresh` (`TRANSFER`/`NOTICE`), `pumpkin.transferHost`, `pumpkin.transferPort`, `pumpkin.limboWorld` | **new, Pumpkin only.** See `docs/EXPERIMENTS.md` for the recommended default. |
+
+## Step 06: hardening, final status
+
+| Item | Status | Proof |
+|---|---|---|
+| A1 login gate (`disableOnJoinSkins`, `noSkinIfLoginCanceled`) | PORT | `src/listener.rs` `login_gate`; Pumpkin `dispatch_event` runs non-blocking handlers after blocking ones |
+| A2 dismount/remount | PORT | `src/apply.rs` `dismount`/`remount` (SpigotPassengerUtil) |
+| A3 limbo world must not persist | **N/A in part**: no per-world no-save switch, no FS access outside the data folder (permissions are only `fs.read.data`/`fs.write.data`); about 300 KB of region/entities files remain once the world was visited. Mitigation: ownership marker (`PumpkinSkins:limbo` custom data), a foreign world of the same name is refused, the world is unloaded on stop/unload. | `src/worlds.rs` |
+| A4 Bedrock | ADAPT: pre-login has no platform flag (Bedrock UUID is the Microsoft id); detected at the login event (`as_java()` is none), lookup jobs cancelled, stored skin only (Floodgate rule). Window close for Bedrock is impossible: the bedrock `clientbound-packet` variant has no container-close. | `src/listener.rs` |
+| A5 plugin API v0.2 (research only, no migration) | Pinned crate and running server use v0.1; v0.2 is host feature `plugin-v0_2` (opt in), `run/pumpkin` is built without it. v0.2 turns 28 functions we use into `async func` (permission checks, teleport, open-gui, transfer, add-effect, packets, world create/unload, passengers, gui/inventory/item-stack setters, ...), and `on-load`, `on-unload`, `handle-event`, IPC send become async. It adds `player.close-inventory` / `has-open-inventory`. Migration needs the guest rewritten for async; the GUI close behaviour is unchanged. | `.reference/pumpkin-master` wit v0.1 vs v0.2 |
+| A6 `/sr dump` platform data | ADAPT: `pumpkin_version` and (with `sys.info.os`) OS name/version; no plugin-list API, so only this plugin is listed. Commit/branch/build time from `build.rs`. | `src/commands.rs` |
+| A7 GUI page cost | measured: 36 heads, one pass about 0.4 ms, two passes with layout under 1 ms (`gui_page_5000`) | `src/selftest.rs` |
+| Offline-mode warning on join | PORT (was missing) | `src/listener.rs`, `src/apply.rs` |
+| C1 storage failure | PORT: core write/read failure tests; real FS partial-temp bug fixed | `storage/robustness.rs`, `src/fsx.rs`, selftest `storage_write_failure` |
+| C2 corrupt files | PORT: 15 garbage patterns x 7 kinds, never panic, never overwritten | `storage/robustness.rs` |
+| C3 HTTP failure matrix against a stub | NOT DONE: provider endpoints are HTTPS-only constants; needs a loopback host map in the driver (designed, not built) | |
+| C4 50 logins load | NOT DONE | |
+| C5 reload/restart | PARTIAL: storage round trip tested in core; live-vs-restart config keys not driven | |
+| C6 unwrap review | PARTIAL: clippy denies unwrap/expect/indexing in non-test code | clippy |
+| D1 plugin API over IPC | PORT (D11), bot-verified | `docs/API.md`, `api_ipc.scn` (16 assertions) |
+| D2 proxy mode (D12) | NOT DONE. Findings: Velocity forwarding sets profile properties (`proxy/velocity.rs:92`); `PlayerCustomPayloadEvent` and `player.send_custom_payload` exist, so a channel is possible. AUTO detection is impossible (no host proxy flag, no FS access to `pumpkin.toml`). Backend mode also needs a gzip decoder for `openGUI` (new dependency, rule R10) and a modified-UTF-8 codec. | |
+| Update check (`Message::Outdated`) | NOT PORTED | |
+| bStats | N/A (no Pumpkin service) | |
+| MySQL/PostgreSQL | DEFERRED (D6) | |
+| E3 migration of a real SkinsRestorer folder | PORT: byte-identical load/save of all formats | `storage/robustness.rs` |

@@ -46,6 +46,8 @@ pub fn fire_apply_event(event: &mut SkinApplyEvent<Uuid>) {
     for hook in hooks {
         hook(event);
     }
+    // Other plugins (D1): subscribers of the IPC API.
+    crate::ipc::fire_to_subscribers(event);
 }
 
 /// `name|dimension`: the unique key of a world (the name alone is shared by the default levels).
@@ -96,10 +98,11 @@ pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bo
     let mut event = SkinApplyEvent::new(Some(uuid), property);
     fire_apply_event(&mut event);
     if event.is_cancelled() {
-        debug!("SkinApplyEvent for {uuid} was cancelled");
+        info!("APPLY-CANCELLED {uuid}: a SkinApplyEvent listener cancelled the apply");
         return;
     }
     let property = event.property;
+    dismount(&player, uuid);
     set_property(&player, &property);
     info!(
         "APPLY {} value={} signed={}",
@@ -112,6 +115,81 @@ pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bo
     }
     drop(player);
     refresh(server, uuid);
+}
+
+/// `SpigotPassengerUtil` (spec09 §3.7), run before anything else of the apply.
+///
+/// 1. `server.dismountPlayerOnSkinUpdate`: the player leaves the vehicle; with
+///    `server.remountPlayerOnSkinUpdate` they are put back one tick later (here: once the refresh
+///    round trip is over), but only if the vehicle still exists (Java's `vehicle.isValid()`).
+/// 2. `server.dismountPassengersOnSkinUpdate`: everybody riding the player is removed, never
+///    put back (spec09 Q15).
+fn dismount(player: &Player, uuid: Uuid) {
+    let Some((dismount_player, remount, dismount_passengers)) = with_core(|c| {
+        (
+            c.cfg.server.dismount_player_on_skin_update,
+            c.cfg.server.remount_player_on_skin_update,
+            c.cfg.server.dismount_passengers_on_skin_update,
+        )
+    }) else {
+        return;
+    };
+    if !dismount_player && !dismount_passengers {
+        return;
+    }
+    let me = player.as_entity();
+    if dismount_player && let Some(vehicle) = me.get_vehicle() {
+        let vehicle_uuid = to_uuid(vehicle.get_uuid());
+        let vehicle_world = world_key(&vehicle.get_world());
+        vehicle.remove_passenger(player.as_entity());
+        debug!("{} left their vehicle {vehicle_uuid}", player.get_name());
+        if remount {
+            run_later(
+                1,
+                Later::Remount { uuid, vehicle: vehicle_uuid, world: vehicle_world, tries: 0 },
+            );
+        }
+    }
+    if dismount_passengers {
+        let riders = me.get_passengers();
+        if !riders.is_empty() {
+            debug!("{} dropped {} passengers", player.get_name(), riders.len());
+        }
+        for rider in riders {
+            me.remove_passenger(rider);
+        }
+    }
+}
+
+/// `vehicle.addPassenger(player)` after the refresh (spec09 §3.7 step 1, Q15).
+fn remount(server: &Server, uuid: Uuid, vehicle: Uuid, world: &str, tries: u8) {
+    // A round trip is still running: the player is parked in the limbo world. Wait (bounded).
+    if with_marks(|m| m.trips.contains_key(&uuid)) {
+        if tries < 80 {
+            run_later(
+                2,
+                Later::Remount { uuid, vehicle, world: world.to_string(), tries: tries.saturating_add(1) },
+            );
+        }
+        return;
+    }
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else { return };
+    let Some(vehicle_world) = find_world(server, world) else { return };
+    // `vehicle.isValid()`: the entity must still exist in its world.
+    let found = vehicle_world
+        .get_entities()
+        .into_iter()
+        .find(|e| to_uuid(e.get_uuid()) == vehicle);
+    let Some(vehicle_entity) = found else {
+        debug!("The vehicle {vehicle} of {} is gone: not remounted", player.get_name());
+        return;
+    };
+    if world_key(&player.get_world()) != world {
+        debug!("{} is not in the world of their vehicle: not remounted", player.get_name());
+        return;
+    }
+    vehicle_entity.add_passenger(player.as_entity());
+    info!("REMOUNT {} onto {vehicle}", player.get_name());
 }
 
 /// Refresh the clients after `set_skin` (D8).
@@ -371,6 +449,10 @@ pub fn run_job(server: &Server, job: Later) {
             }
         }
         Later::LimboRescue { uuid } => rescue_from_limbo(server, uuid),
+        Later::OfflineWarning { uuid } => offline_warning(server, uuid),
+        Later::IpcApply { uuid, property } => crate::ipc::run_apply(server, uuid, property),
+        Later::IpcResolve { uuid } => crate::ipc::run_resolve(server, uuid),
+        Later::Remount { uuid, vehicle, world, tries } => remount(server, uuid, vehicle, &world, tries),
         Later::RetryRefresh { uuid, tries } => {
             let alive = server
                 .get_player_by_uuid(to_wit(uuid))
@@ -417,4 +499,30 @@ pub fn rescue_from_limbo(server: &Server, uuid: Uuid) {
     );
     info!("LIMBO {} sent to the world spawn", player.get_name());
     player.teleport(pos, Some(spawn.yaw), Some(spawn.pitch), world);
+}
+
+/// `OfflineModeWarningService.handleConnect` (spec09 §1.11), steps 1 to 5 in order. Proxy mode
+/// (step 2) does not exist on Pumpkin (PARITY D12).
+fn offline_warning(server: &Server, uuid: Uuid) {
+    if !with_marks(|m| m.pending_warnings.remove(&uuid)) {
+        return;
+    }
+    let enabled = with_core(|c| c.cfg.login.offline_mode_warning_enabled).unwrap_or(false);
+    if !enabled {
+        return;
+    }
+    let dismissed = with_core(|c| {
+        skins_core::storage::PlayerStorage::is_offline_mode_warning_dismissed(
+            &mut c.adapter,
+            uuid,
+            crate::util::now_secs(),
+        )
+    })
+    .unwrap_or(false);
+    if dismissed {
+        return;
+    }
+    if let Some(player) = server.get_player_by_uuid(to_wit(uuid)) {
+        crate::msg::send(&Target::Player(&player), skins_core::messages::Message::OfflineModeSkinWarning, &[]);
+    }
 }

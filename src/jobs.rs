@@ -43,6 +43,8 @@ pub enum Kind {
     DebugRefresh { target: Uuid },
     /// `skinsdebug http`: raw GET.
     DebugHttp { url: String },
+    /// `apply_skin` of the plugin API: resolve, then apply the result (or the empty skin).
+    IpcApply { uuid: Uuid },
     /// A job of the selftest.
     Selftest { name: &'static str },
     /// The recommendations feed (plan 05 A5): lives as long as the plugin.
@@ -461,6 +463,22 @@ fn drive_batch() {
                 warn!("Mojang batch request could not start: {e}");
                 let _ = with_core(|core| core.batch.on_transport_error(e));
             }
+        }
+    }
+}
+
+/// Stop the login resolution job of `uuid` (and abort its request, if one is in flight).
+pub fn cancel_login(uuid: Uuid) {
+    let removed: Vec<Job> = with_jobs(|j| {
+        let (gone, keep): (Vec<Job>, Vec<Job>) = std::mem::take(&mut j.list)
+            .into_iter()
+            .partition(|job| matches!(&job.kind, Kind::Login { uuid: u, .. } if *u == uuid));
+        j.list = keep;
+        gone
+    });
+    for job in removed {
+        if let Io::Http(id) = job.io {
+            http::cancel(id);
         }
     }
 }

@@ -334,6 +334,39 @@ pub fn can_set_skin(
 mod tests {
     use super::*;
 
+    /// The permissions table of the README, generated from the registry.
+    fn readme_table() -> String {
+        let mut out = String::from("| Node | Default | Java node |\n|---|---|---|\n");
+        for p in ALL {
+            let d = match p.default() {
+                PermDefault::Everyone => "everyone",
+                PermDefault::Op => "op",
+            };
+            out.push_str(&format!("| `{}` | {d} | `{}` |\n", p.node(), p.java_node()));
+        }
+        out
+    }
+
+    #[test]
+    fn readme_permissions_table_is_generated_from_the_registry() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md");
+        let readme = std::fs::read_to_string(path).unwrap();
+        let begin = "<!-- permissions:begin -->\n";
+        let end = "<!-- permissions:end -->";
+        let a = readme.find(begin).unwrap() + begin.len();
+        let b = readme.find(end).unwrap();
+        let expected = readme_table();
+        if readme.get(a..b) != Some(expected.as_str()) {
+            // Regenerate with `UPDATE_README=1 scripts/dev.sh test`.
+            if std::env::var_os("UPDATE_README").is_some() {
+                let fixed = format!("{}{}{}", &readme[..a], expected, &readme[b..]);
+                std::fs::write(path, fixed).unwrap();
+            } else {
+                panic!("README permissions table is stale; run with UPDATE_README=1");
+            }
+        }
+    }
+
     #[test]
     fn nodes_and_defaults_follow_the_java_registry() {
         assert_eq!(Perm::SkinSet.node(), "PumpkinSkins:command.set");

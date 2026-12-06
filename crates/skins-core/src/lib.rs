@@ -16,6 +16,7 @@
     )
 )]
 
+pub mod api;
 pub mod codec;
 pub mod commands;
 pub mod config;
