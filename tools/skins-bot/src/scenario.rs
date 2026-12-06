@@ -32,6 +32,11 @@ pub fn parse(src: &str) -> Result<Vec<Step>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        // `{{bot}}` is a generator slip (an escaped brace in a non-f-string): the placeholder
+        // would silently become the literal `{SkinsBot}` (an `op` of a player that does not exist).
+        if line.contains("{{") || line.contains("}}") {
+            return Err(format!("line {}: doubled braces in a step (use {{bot}}, not {{{{bot}}}})", i + 1));
+        }
         let mut toks = tokenize(line).map_err(|e| format!("line {}: {e}", i + 1))?;
         let mut soft = false;
         if toks.first().map(String::as_str) == Some("soft") {
@@ -1595,4 +1600,15 @@ fn offset_between(s: &State, ty: i32, na: &str, nb: &str, want: [f64; 3], tol: f
     let ok = got.iter().zip(want).all(|(g, w)| (g - w).abs() <= tol);
     let msg = format!("{nb} - {na} = {:.4} {:.4} {:.4}", got[0], got[1], got[2]);
     Some(if ok { Ok(msg) } else { Err(msg) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn doubled_braces_are_rejected() {
+        assert!(parse("console op {{bot}}\n").is_err());
+        assert!(parse("console op {bot}\n").is_ok());
+    }
 }

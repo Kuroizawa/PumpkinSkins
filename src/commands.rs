@@ -503,7 +503,7 @@ pub fn on_job(server: &Server, id: u64, out: Output) {
             Ok(resp) => parse_dump_response(&resp).map_err(|e| e.to_string()),
             Err(e) => Err(e),
         }),
-        Output::PlayerSkin(_) => return,
+        Output::PlayerSkin(_) | Output::Recs => return,
     };
     drive(server, active, answer);
 }
@@ -557,12 +557,7 @@ fn execute(server: &Server, sender: &Sender, effects: Vec<Effect>) {
             Effect::GiveHead { player: uuid, item_name, property } => {
                 give_head(server, uuid, &item_name, &property);
             }
-            Effect::OpenGui { .. } => {
-                // Replaced by the real GUI in plan 06.
-                if let Some(t) = &target {
-                    msg::send_plain(t, "GUI arrives in the next step");
-                }
-            }
+            Effect::OpenGui { player: uuid } => crate::gui::open_menu(server, uuid),
             Effect::ScheduleCooldownDeletion { owner, group, at_secs } => {
                 crate::tick::schedule_cooldown_deletions(vec![(at_secs, owner, group)]);
             }

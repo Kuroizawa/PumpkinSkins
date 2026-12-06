@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use pumpkin_plugin_api::Server;
 use skins_core::connections::http::{HttpEvent, HttpRequest, HttpResponse, HttpStep};
 use skins_core::connections::mojang::MojangSettings;
+use skins_core::connections::recommendations::RecommendationsMachine;
 use skins_core::connections::service_checker::{ServiceCheckResponse, ServiceCheckerMachine};
 use skins_core::error::SkinsError;
 use skins_core::model::{InputDataResult, MojangSkinDataResult, SkinProperty};
@@ -44,6 +45,8 @@ pub enum Kind {
     DebugHttp { url: String },
     /// A job of the selftest.
     Selftest { name: &'static str },
+    /// The recommendations feed (plan 05 A5): lives as long as the plugin.
+    Recommendations,
 }
 
 /// State of a purge sweep.
@@ -74,6 +77,8 @@ pub enum Machine {
     Purge(PurgeJob),
     /// A single plain request (the request is taken on the first step).
     Raw(Option<HttpRequest>),
+    /// `RecommendationsState.scheduleRecommendations` and its repeating fetch.
+    Recs(Box<RecommendationsMachine>),
 }
 
 #[derive(Debug)]
@@ -87,6 +92,8 @@ pub enum Output {
     Status(ServiceCheckResponse),
     Purge(bool),
     Raw(Result<HttpResponse, String>),
+    /// The recommendations machine finished (fetching is disabled).
+    Recs,
 }
 
 enum Io {
@@ -120,6 +127,12 @@ impl Jobs {
     #[must_use]
     pub fn count(&self) -> usize {
         self.list.len()
+    }
+
+    /// Whether the recommendations feed job is alive.
+    #[must_use]
+    pub fn has_recommendations(&self) -> bool {
+        self.list.iter().any(|j| matches!(j.kind, Kind::Recommendations))
     }
 
     pub fn clear(&mut self) {
@@ -193,6 +206,7 @@ fn step_machine(
         rng,
         mojang,
         mineskin,
+        user_agent,
         ..
     } = core;
     let stepped = match machine {
@@ -273,6 +287,20 @@ fn step_machine(
                 Err(_) => Stepped::Done(Output::Purge(false)),
             }
         }
+        Machine::Recs(m) => {
+            let step = m.step(
+                event,
+                recommendations,
+                adapter.fs_mut(),
+                cfg.api.fetch_recommended_skins,
+                cfg.advanced.no_connections,
+                user_agent,
+                rng,
+                ms,
+            );
+            logs.append(&mut m.take_logs());
+            from_step(step, |()| Output::Recs)
+        }
         Machine::Raw(request) => match event {
             HttpEvent::Wake => match request.take() {
                 Some(r) => Stepped::Request(r),
@@ -352,6 +380,7 @@ fn failed_output(machine: &Machine) -> Output {
         Machine::Status(_) => Output::Status(ServiceCheckResponse { results: Vec::new() }),
         Machine::Purge(_) => Output::Purge(false),
         Machine::Raw(_) => Output::Raw(Err("PumpkinSkins is not initialised".to_string())),
+        Machine::Recs(_) => Output::Recs,
     }
 }
 

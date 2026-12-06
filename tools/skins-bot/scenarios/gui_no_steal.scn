@@ -1,0 +1,45 @@
+# Plan 05: nothing of the window can be taken, moved, swapped, dropped or dragged and nothing
+# can be put in; the window and the player's inventory stay intact. Modes: 1 shift, 2 hotbar
+# swap, 4 drop, 5 drag (button 0 starts, 1 adds a slot, 2 ends).
+# config: api.fetchRecommendedSkins=false
+wait 3s
+console give {bot} stone 5
+expect_inv stone 10s
+cmd skins
+expect_window "Select a Menu" 10s
+# take: shift + left, right, middle, hotbar swap, drop on button / barrier / empty slot
+click_window 49 0 1
+click_window 20 1 0
+click_window 22 1 1
+click_window 24 2 2
+click_window 49 0 3
+click_window 49 0 4
+click_window 49 1 4
+click_window 13 0 4
+# drag across window slots with an empty cursor
+click_window -999 0 5
+click_window 12 1 5
+click_window 13 1 5
+click_window -999 2 5
+# put: shift-click own hotbar stone, pick it up and drop it on an empty window slot, double click
+click_window 81 0 1
+click_window 81 0 0
+click_window 13 0 0
+click_window 13 1 0
+click_window 81 0 6
+wait 1s
+expect_window "Select a Menu" 3s
+expect_window_slot 20 bookshelf 3s
+expect_window_slot 22 ender_eye 3s
+expect_window_slot 24 enchanting_table 3s
+expect_window_slot 49 barrier 3s
+expect_window_slot 12 empty 1s
+expect_window_slot 13 empty 1s
+close_window
+expect_no_window 3s
+expect_inv stone 3s
+expect_no_inv barrier 1s
+expect_no_inv bookshelf 1s
+expect_no_inv ender_eye 1s
+expect_no_inv enchanting_table 1s
+expect_no_log "ERROR"

@@ -178,7 +178,8 @@ pub use mojang::{
     MojangSettings, MojangSkinLookupMachine, ProfileLookupMachine, UuidLookupMachine,
 };
 pub use recommendations::{
-    RecommendationsLoadOutcome, RecommendationsResponse, RecommendationsState, SkinInfo,
+    RecommendationsLoadOutcome, RecommendationsMachine, RecommendationsResponse,
+    RecommendationsState, SkinInfo,
 };
 pub use service_checker::{
     OFFLINE_CRITICAL_BANNER, ServiceCheckResponse, ServiceCheckerMachine,

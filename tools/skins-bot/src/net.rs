@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use pumpkin_data::Block;
 use pumpkin_data::BlockStateId;
-use pumpkin_data::data_component_impl::{CustomDataImpl, CustomNameImpl, LoreImpl, ProfileImpl};
+use pumpkin_data::data_component_impl::{
+    CustomDataImpl, CustomNameImpl, EnchantmentGlintOverrideImpl, LoreImpl, ProfileImpl,
+};
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
@@ -94,6 +96,8 @@ pub struct ItemInfo {
     /// styling survive in the item components the server sends?).
     pub name_color: Option<String>,
     pub lore_color: Option<String>,
+    /// `enchantment_glint_override = true` is set.
+    pub glint: bool,
 }
 
 /// The first style color of a text component or of its children, as debug text.
@@ -143,6 +147,9 @@ impl ItemInfo {
             profile,
             name_color,
             lore_color,
+            glint: stack
+                .get_data_component::<EnchantmentGlintOverrideImpl>()
+                .is_some_and(|g| g.glint),
         })
     }
 
@@ -166,6 +173,9 @@ impl ItemInfo {
         }
         if let Some(p) = &self.profile {
             s.push_str(&format!(" profile=[{p}]"));
+        }
+        if self.glint {
+            s.push_str(" glint");
         }
         s
     }

@@ -1,0 +1,24 @@
+# Plan 05: /skins opens the SELECT page (spec08 §4): 6 rows, title "Select a Menu", exactly the
+# buttons in slots 20/22/24 and the barrier in 49, nothing else.
+# config: api.fetchRecommendedSkins=false
+wait 3s
+cmd skins
+expect_chat "Opening the skins menu..." 10s
+expect_window "Select a Menu" 10s
+expect_window_slot 20 bookshelf 3s
+expect_window_slot 20 "Skins Menu" 3s
+expect_window_slot 22 ender_eye 3s
+expect_window_slot 22 "History Menu" 3s
+expect_window_slot 24 enchanting_table 3s
+expect_window_slot 24 "Favourites Menu" 3s
+expect_window_slot 49 barrier 3s
+expect_window_slot 49 "Remove Skin" 3s
+expect_window_slot 0 empty 1s
+expect_window_slot 13 empty 1s
+expect_window_slot 36 empty 1s
+expect_window_slot 45 empty 1s
+expect_window_slot 48 empty 1s
+expect_window_slot 50 empty 1s
+close_window
+expect_no_window 3s
+expect_no_log "ERROR"

@@ -152,6 +152,7 @@ struct Leave;
 impl EventHandler<PlayerLeaveEvent> for Leave {
     fn handle(&self, _server: Server, mut event: PlayerLeaveEventData) -> PlayerLeaveEventData {
         let uuid = to_uuid(event.player.get_id());
+        crate::gui::forget(uuid);
         let hide = with_marks(|m| {
             m.login.remove(&uuid);
             m.login_ts.remove(&uuid);

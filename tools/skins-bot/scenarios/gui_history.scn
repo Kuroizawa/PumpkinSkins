@@ -1,0 +1,29 @@
+# Plan 05: the history page lists previous skins (newest first) with the "Skin from" line.
+# config: api.fetchRecommendedSkins=false
+wait 3s
+console op {bot}
+console skinsdebug setraw {bot} eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYTAwMDEifX19
+expect_log "raw skin raw_skinsbot" 10s
+console sr createcustom skina raw_skinsbot
+expect_log "The skin skina was created." 10s
+console skinsdebug setraw {bot} eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2JiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYjAwMDIifX19
+wait 1s
+console sr createcustom skinb raw_skinsbot
+expect_log "The skin skinb was created." 10s
+cmd skin set skina
+expect_chat "Your skin changed." 10s
+cmd skin set skinb
+expect_chat "Your skin changed." 10s
+cmd skins
+expect_window "Select a Menu" 10s
+click_window 22
+expect_window "History Menu - Page 1" 10s
+expect_window_slot 0 player_head 3s
+expect_window_slot 0 skina 3s
+expect_window_slot 0 "Skin from" 3s
+expect_window_slot 48 "Select Menu" 3s
+expect_window_slot 49 "Remove Skin" 3s
+expect_window_slot 50 empty 1s
+click_window 48
+expect_window "Select a Menu" 10s
+expect_no_log "ERROR"

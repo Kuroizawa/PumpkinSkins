@@ -19,12 +19,12 @@ pub enum Target<'a> {
     Player(&'a Player),
 }
 
-struct LocaleChoice {
-    locale: LocaleTag,
-    disable_prefix: bool,
+pub struct LocaleChoice {
+    pub locale: LocaleTag,
+    pub disable_prefix: bool,
 }
 
-fn choose(target: &Target<'_>) -> LocaleChoice {
+pub fn choose(target: &Target<'_>) -> LocaleChoice {
     // Host call first (no lock held), then the config snapshot.
     let client_locale = match target {
         Target::Console => None,

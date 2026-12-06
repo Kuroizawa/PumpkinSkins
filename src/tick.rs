@@ -38,6 +38,8 @@ pub enum Later {
     LimboRescue { uuid: Uuid },
     /// A refresh that had to wait (player dead / not ready yet).
     RetryRefresh { uuid: Uuid, tries: u8 },
+    /// The actions of a GUI click (`GUIActionListener.handle`, run after the click event).
+    GuiActions { uuid: Uuid, payloads: Vec<skins_core::gui::GuiActionPayload> },
 }
 
 /// Scheduler state (behind one mutex in the global state).

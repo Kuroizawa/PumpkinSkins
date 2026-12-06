@@ -11,7 +11,7 @@ Run on the Pumpkin nightly in `run/`, with the headless bot (`scripts/bot-test.s
 | 4 | Stale-entry hygiene | **PARTIAL**: a viewer in the overworld receives REMOVE for a target parked in the limbo world, then ADD. The "with and without our REMOVE" comparison was not run (cannot tell our packet from the world change's own). | `other_world_hygiene`. |
 | 5 | wasi:http from a v0.1 guest | **PASS**: HTTPS GET and signed profile lookup against Mojang work; the pollable MUST be polled for the future to resolve (a bare `future.get()` waits forever). MineSkin not contacted (not allowed in automated tests); bodies over 64 KiB not exercised (cap is 2 MiB in the driver). | selftest `mojang_https_get OK status=404`, `mojang_profile_lookup OK signed=true`; `set_notch_signed`. |
 | 6 | Signed vs unsigned | **Server side PASS**: both are delivered to viewers verbatim (`unsigned`, 408-char signed value). Whether a client renders an unsigned value or falls back to the default skin needs a real client. | `unsigned_value`, `set_notch_signed`. |
-| 7 | Head in GUI | **Not in scope of step 03** (GUI is step 06). |  |
+| 7 | Head in GUI | **PASS (server side), plan 05**: a 6-row `Gui` carries `player_head` items with the `profile` component (unsigned `textures` property, id = MD5 UUID of the hash), custom name, lore and `enchantment_glint_override`; the bot receives all of them. Whether the vanilla client renders the textured head from an unsigned property needs a real client. | `gui_select`, `gui_favourite` (`glint`), `gui_permission_locked` (lock texture). |
 
 Selftest: `SELFTEST DONE ok=12 fail=0 skip=0`. Tick cost of the plugin: max 5 us in the smoke run.
 

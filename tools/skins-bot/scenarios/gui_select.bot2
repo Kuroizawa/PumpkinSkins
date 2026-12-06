@@ -1,0 +1,6 @@
+# The VIEWER (SkinsBot2) of gui_select.scn.
+wait 1s
+mark
+console tellraw @a "SYNC_B_READY"
+expect_chat "SYNC_A_READY" 30s
+expect_skin SkinsBot eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYTAwMDEifX19 25s

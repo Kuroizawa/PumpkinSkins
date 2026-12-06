@@ -1,0 +1,20 @@
+# Plan 05: commands.disableGUICommand=true: /skins does not exist (no window); /skin menu runs
+# `skins` through the command layer, which is not registered: the NoSuchCommandException is lost
+# and the player sees NOTHING (spec06 §4.16, spec08 §1). /sr still works.
+# config: commands.disableGUICommand=true
+# config: api.fetchRecommendedSkins=false
+wait 3s
+console op {bot}
+cmd skins
+wait 1s
+expect_no_chat "Opening the skins menu..." 3s
+expect_no_window 1s
+cmd skin menu
+wait 1s
+expect_no_chat "Opening the skins menu..." 3s
+expect_no_chat "SkinsRestorer" 1s
+expect_no_chat "permission" 1s
+expect_no_window 1s
+cmd sr reload
+expect_chat "The configuration and locale files were reloaded." 10s
+expect_no_log "ERROR"

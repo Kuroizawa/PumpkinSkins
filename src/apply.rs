@@ -359,6 +359,7 @@ pub fn run_job(server: &Server, job: Later) {
                 }
             }
         }
+        Later::GuiActions { uuid, payloads } => crate::gui::run_actions(server, uuid, &payloads),
         Later::Resend { uuid } => {
             if let Some(player) = server.get_player_by_uuid(to_wit(uuid)) {
                 resend_state(&player);

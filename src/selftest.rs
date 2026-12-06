@@ -10,7 +10,12 @@ use skins_core::commands::perm::{ALL, skin_node};
 use skins_core::commands::{Answer, DispatchCtx, Env, PermSet, Root, Runner, Sender, dispatch};
 use skins_core::config::Config;
 use skins_core::connections::service_checker::ServiceCheckerMachine;
-use skins_core::connections::http::{HttpMethod, build_http_request};
+use skins_core::connections::http::{HttpEvent, HttpMethod, HttpStep, build_http_request};
+use skins_core::connections::recommendations::{RecommendationsMachine, RecommendationsState};
+use skins_core::connections::SplitMix64;
+use skins_core::gui::create_gui_page;
+use skins_core::storage::{MemFs, PageType, gui_storage_get_page};
+use skins_core::storage::gui_storage::AllowAllPermissions;
 use skins_core::event::SkinApplyEvent;
 use skins_core::messages::{BUNDLED_LOCALES, Message, PumpkinMessage};
 use skins_core::model::{
@@ -90,6 +95,10 @@ pub fn run(server: &Server) {
     report("permission_table", permission_table());
     report("command_help_renders", command_help_renders());
     report("sr_reload", sr_reload(server));
+    report("gui_page_live", gui_page_live());
+    report("recommendations_disabled", recommendations_disabled());
+    report("recommendations_seeded", recommendations_seeded());
+    report("recommendations_live", recommendations_live());
 
     start_network(server);
     finish_one(); // the synchronous part
@@ -464,4 +473,98 @@ pub fn on_job(name: &'static str, out: Output) {
         (other, _) => report(other, Err("unexpected output".to_string())),
     }
     finish_one();
+}
+
+/// Page assembly and layout on the live storage (read only): the SELECT page has exactly the four
+/// buttons, MAIN page 0 has the barrier, at most 36 heads and its back arrow.
+fn gui_page_live() -> Result<String, String> {
+    let player = Uuid::from_u128(0x5e1f_7e57_0000_4000_8000_0000_0000_0001);
+    let now = now_secs();
+    let (select, main) = with_core(|c| {
+        crate::state::with_locales(|repo| {
+            let locale = skins_core::utils::LocaleTag::english();
+            let mut build = |page_type: PageType| {
+                let info = gui_storage_get_page(
+                    player,
+                    &locale,
+                    repo,
+                    &c.cfg,
+                    &mut c.adapter,
+                    &c.recommendations,
+                    &AllowAllPermissions,
+                    0,
+                    page_type,
+                    now,
+                );
+                (info.skin_list.len(), create_gui_page(repo, &locale, c.cfg.messages.disable_prefix, &info))
+            };
+            (build(PageType::Select), build(PageType::Main))
+        })
+    })
+    .flatten()
+    .ok_or("not initialised")?;
+    let keys: Vec<usize> = select.1.inventory.items.keys().copied().collect();
+    if keys != [20, 22, 24, 49] || select.0 != 0 {
+        return Err(format!("SELECT page slots {keys:?} with {} heads", select.0));
+    }
+    if select.1.inventory.rows != 6 {
+        return Err("not 6 rows".to_string());
+    }
+    let heads = main.0;
+    let inv = &main.1.inventory;
+    if heads > 36 || !inv.items.contains_key(&49) || !inv.items.contains_key(&48) {
+        return Err(format!("MAIN page 0: {heads} heads, slots {:?}", inv.items.keys().collect::<Vec<_>>()));
+    }
+    Ok(format!("select_slots=4 main_heads={heads}"))
+}
+
+fn seeded_json() -> &'static str {
+    r#"{"version":1,"skins":[{"skinName":"Vampire","skinId":"vampire","value":"v1","signature":"s1"},{"skinName":"Knight","skinId":"knight","value":"v2","signature":"s2"}]}"#
+}
+
+/// The feed machine with `api.fetchRecommendedSkins=false`: logs the Java line and finishes.
+fn recommendations_disabled() -> Result<String, String> {
+    let mut machine = RecommendationsMachine::new();
+    let mut state = RecommendationsState::new();
+    let mut fs = MemFs::new();
+    let mut rng = SplitMix64::new(7);
+    let step = machine.step(HttpEvent::Wake, &mut state, &mut fs, false, false, "selftest", &mut rng, 1_000);
+    let logs: Vec<String> = machine.take_logs().into_iter().map(|l| l.message).collect();
+    if step != HttpStep::Done(()) || logs != ["Fetching recommended skins is disabled."] {
+        return Err(format!("{step:?} {logs:?}"));
+    }
+    Ok("done, logged".to_string())
+}
+
+/// The feed machine with a seeded `recommendations.json`: the file is loaded and the first fetch
+/// is delayed by the random offset in [0, 300) s.
+fn recommendations_seeded() -> Result<String, String> {
+    let mut machine = RecommendationsMachine::new();
+    let mut state = RecommendationsState::new();
+    let mut fs = MemFs::new();
+    fs.write_atomic("recommendations.json", seeded_json().as_bytes()).map_err(err)?;
+    let mut rng = SplitMix64::new(11);
+    let t0 = 1_000_000_i64;
+    let step = machine.step(HttpEvent::Wake, &mut state, &mut fs, true, false, "selftest", &mut rng, t0);
+    let HttpStep::WaitUntil { wake_at_ms } = step else { return Err(format!("{step:?}")) };
+    if !(t0..t0 + 300_000).contains(&wake_at_ms) {
+        return Err(format!("first fetch at +{} ms", wake_at_ms - t0));
+    }
+    if state.get_recommendation("vampire").is_none() || state.get_recommendation("knight").is_none() {
+        return Err("the file was not loaded".to_string());
+    }
+    if !machine.take_logs().is_empty() {
+        return Err("unexpected log lines".to_string());
+    }
+    Ok(format!("loaded 2, first fetch in {} s", (wake_at_ms - t0) / 1000))
+}
+
+/// The live machine: running as a job when fetching is enabled, absent when disabled.
+fn recommendations_live() -> Result<String, String> {
+    let enabled = with_core(|c| c.cfg.api.fetch_recommended_skins).ok_or("not initialised")?;
+    let running = crate::state::with_jobs(|j| j.has_recommendations());
+    if enabled != running {
+        return Err(format!("fetchRecommendedSkins={enabled} but the feed job running={running}"));
+    }
+    Ok(format!("enabled={enabled} running={running}"))
 }

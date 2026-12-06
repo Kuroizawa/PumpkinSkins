@@ -10,7 +10,7 @@ use skins_core::config::{
 };
 use skins_core::connections::mineskin::{MineSkinLimiter, MineSkinSettings};
 use skins_core::connections::mojang::{MojangSettings, UUID_MOJANG_NEW};
-use skins_core::connections::recommendations::{RecommendationsLoadOutcome, RecommendationsState};
+use skins_core::connections::recommendations::RecommendationsState;
 use skins_core::connections::{MetricsCounter, MojangBatchScheduler, SplitMix64, plugin_user_agent};
 use skins_core::messages::{BUNDLED_LOCALES, LocaleRepository};
 use skins_core::storage::{
@@ -202,13 +202,10 @@ pub fn boot(data_dir: &str) {
 
     // 5. connections
     let user_agent = plugin_user_agent(env!("CARGO_PKG_VERSION"));
-    let mut rng = SplitMix64::new(u64::try_from(now_ms()).unwrap_or(0));
-    let mut recommendations = RecommendationsState::new();
-    match recommendations.load_from_fs(adapter.fs(), cfg.api.fetch_recommended_skins, &mut rng) {
-        RecommendationsLoadOutcome::Disabled => info!("Fetching recommended skins is disabled."),
-        RecommendationsLoadOutcome::LoadFailed(e) => warn!("Could not load recommendations.json: {e}"),
-        _ => {}
-    }
+    let rng = SplitMix64::new(u64::try_from(now_ms()).unwrap_or(0));
+    // The recommendations file is loaded by the feed machine (`start_recommendations`), which
+    // is Java's `scheduleRecommendations`.
+    let recommendations = RecommendationsState::new();
     let core = Core {
         mojang: MojangSettings::from_config(&cfg, user_agent.clone()),
         mineskin: MineSkinSettings::from_config(&cfg),
@@ -253,4 +250,20 @@ pub fn reload() {
             core.adapter = a;
         }
     });
+}
+
+/// `RecommendationsState.scheduleRecommendations()` at plugin start (spec08 §3.3): the feed
+/// machine runs as a long-lived job (start-up sequence, then a fetch every 6 h). `/sr reload`
+/// does not restart it, as in Java.
+pub fn start_recommendations(server: &pumpkin_plugin_api::Server) {
+    if crate::state::with_core(|_| ()).is_none() {
+        return;
+    }
+    crate::jobs::spawn_now(
+        server,
+        crate::jobs::Kind::Recommendations,
+        crate::jobs::Machine::Recs(Box::new(
+            skins_core::connections::recommendations::RecommendationsMachine::new(),
+        )),
+    );
 }

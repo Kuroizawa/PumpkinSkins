@@ -1,0 +1,132 @@
+# Plan 05: the page-boundary bug of spec08 §9 quirk 1 is KEPT (PARITY D10). 50 custom skins and 30
+# recommendations (fixture): page 1 holds 36 customs and a Next arrow; page 2 starts inside the
+# custom source and ends before the page is full, `currentIndex` is not advanced, the
+# recommendations (index 2, evaluated with currentIndex 0: 0 + 30 <= 36) are skipped: only
+# a036..a049 and raw_skinsbot (the raw skin of setraw is a custom skin too) show, slots 15.. stay empty and there is NO Next arrow. A fixed pager would show
+# recommendations in slots 14..35 and a Next arrow.
+# config: advanced.noConnections=true
+# file: recommendations.json=gui_recs_30.json
+wait 3s
+console skinsdebug setraw {bot} eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYTAwMDEifX19
+expect_log "raw skin raw_skinsbot" 10s
+console sr createcustom a000 raw_skinsbot
+console sr createcustom a001 raw_skinsbot
+console sr createcustom a002 raw_skinsbot
+console sr createcustom a003 raw_skinsbot
+console sr createcustom a004 raw_skinsbot
+console sr createcustom a005 raw_skinsbot
+console sr createcustom a006 raw_skinsbot
+console sr createcustom a007 raw_skinsbot
+console sr createcustom a008 raw_skinsbot
+console sr createcustom a009 raw_skinsbot
+console sr createcustom a010 raw_skinsbot
+console sr createcustom a011 raw_skinsbot
+console sr createcustom a012 raw_skinsbot
+console sr createcustom a013 raw_skinsbot
+console sr createcustom a014 raw_skinsbot
+console sr createcustom a015 raw_skinsbot
+console sr createcustom a016 raw_skinsbot
+console sr createcustom a017 raw_skinsbot
+console sr createcustom a018 raw_skinsbot
+console sr createcustom a019 raw_skinsbot
+console sr createcustom a020 raw_skinsbot
+console sr createcustom a021 raw_skinsbot
+console sr createcustom a022 raw_skinsbot
+console sr createcustom a023 raw_skinsbot
+console sr createcustom a024 raw_skinsbot
+console sr createcustom a025 raw_skinsbot
+console sr createcustom a026 raw_skinsbot
+console sr createcustom a027 raw_skinsbot
+console sr createcustom a028 raw_skinsbot
+console sr createcustom a029 raw_skinsbot
+console sr createcustom a030 raw_skinsbot
+console sr createcustom a031 raw_skinsbot
+console sr createcustom a032 raw_skinsbot
+console sr createcustom a033 raw_skinsbot
+console sr createcustom a034 raw_skinsbot
+console sr createcustom a035 raw_skinsbot
+console sr createcustom a036 raw_skinsbot
+console sr createcustom a037 raw_skinsbot
+console sr createcustom a038 raw_skinsbot
+console sr createcustom a039 raw_skinsbot
+console sr createcustom a040 raw_skinsbot
+console sr createcustom a041 raw_skinsbot
+console sr createcustom a042 raw_skinsbot
+console sr createcustom a043 raw_skinsbot
+console sr createcustom a044 raw_skinsbot
+console sr createcustom a045 raw_skinsbot
+console sr createcustom a046 raw_skinsbot
+console sr createcustom a047 raw_skinsbot
+console sr createcustom a048 raw_skinsbot
+console sr createcustom a049 raw_skinsbot
+expect_log "The skin a049 was created." 20s
+console sr setcustomname a000 a000
+console sr setcustomname a001 a001
+console sr setcustomname a002 a002
+console sr setcustomname a003 a003
+console sr setcustomname a004 a004
+console sr setcustomname a005 a005
+console sr setcustomname a006 a006
+console sr setcustomname a007 a007
+console sr setcustomname a008 a008
+console sr setcustomname a009 a009
+console sr setcustomname a010 a010
+console sr setcustomname a011 a011
+console sr setcustomname a012 a012
+console sr setcustomname a013 a013
+console sr setcustomname a014 a014
+console sr setcustomname a015 a015
+console sr setcustomname a016 a016
+console sr setcustomname a017 a017
+console sr setcustomname a018 a018
+console sr setcustomname a019 a019
+console sr setcustomname a020 a020
+console sr setcustomname a021 a021
+console sr setcustomname a022 a022
+console sr setcustomname a023 a023
+console sr setcustomname a024 a024
+console sr setcustomname a025 a025
+console sr setcustomname a026 a026
+console sr setcustomname a027 a027
+console sr setcustomname a028 a028
+console sr setcustomname a029 a029
+console sr setcustomname a030 a030
+console sr setcustomname a031 a031
+console sr setcustomname a032 a032
+console sr setcustomname a033 a033
+console sr setcustomname a034 a034
+console sr setcustomname a035 a035
+console sr setcustomname a036 a036
+console sr setcustomname a037 a037
+console sr setcustomname a038 a038
+console sr setcustomname a039 a039
+console sr setcustomname a040 a040
+console sr setcustomname a041 a041
+console sr setcustomname a042 a042
+console sr setcustomname a043 a043
+console sr setcustomname a044 a044
+console sr setcustomname a045 a045
+console sr setcustomname a046 a046
+console sr setcustomname a047 a047
+console sr setcustomname a048 a048
+console sr setcustomname a049 a049
+expect_log "a049 is now named a049." 20s
+wait 1s
+expect_no_log "Failed to load recommendations"
+cmd skins
+expect_window "Select a Menu" 10s
+click_window 20
+expect_window "Skins Menu - Page 1" 10s
+expect_window_slot 0 a000 3s
+expect_window_slot 35 a035 3s
+expect_window_slot 50 "Next Page" 3s
+click_window 50
+expect_window "Skins Menu - Page 2" 10s
+expect_window_slot 0 a036 3s
+expect_window_slot 13 a049 3s
+expect_window_slot 14 raw_skinsbot 3s
+expect_window_slot 15 empty 1s
+expect_window_slot 35 empty 1s
+expect_window_slot 48 "Previous Page" 3s
+expect_window_slot 50 empty 1s
+expect_no_log "ERROR"

@@ -21,6 +21,7 @@ pub mod commands;
 pub mod config;
 pub mod connections;
 pub mod error;
+pub mod gui;
 pub mod event;
 pub mod messages;
 pub mod model;

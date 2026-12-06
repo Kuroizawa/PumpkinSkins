@@ -50,6 +50,10 @@ pub struct Marks {
     pub lost: HashMap<Uuid, Trip>,
     /// Tick at which the login resolution of a player started (stale entries are dropped).
     pub login_ts: HashMap<Uuid, u64>,
+    /// The skins GUI each player has open (forgotten on close, quit and unload).
+    pub guis: HashMap<Uuid, crate::gui::Open>,
+    /// Screens opened for a player through this plugin (a guess of the server's sync id).
+    pub gui_opens: HashMap<Uuid, u32>,
     /// Counters for `skinsdebug info` and the experiments.
     pub round_trips_done: u64,
     pub transfers_done: u64,

@@ -14,6 +14,7 @@ mod commands;
 mod complete;
 mod debugcmd;
 mod fsx;
+mod gui;
 mod http;
 mod jobs;
 mod listener;
@@ -59,6 +60,7 @@ impl Plugin for PumpkinSkins {
         boot::boot(&context.get_data_folder());
 
         let server = context.get_server();
+        boot::start_recommendations(&server);
         let limbo = state::with_core(|c| c.cfg.pumpkin.limbo_world.clone());
         if let Some(name) = limbo {
             worlds::init(&server, &name);
@@ -66,6 +68,9 @@ impl Plugin for PumpkinSkins {
 
         if let Err(e) = listener::register(&context) {
             error!("Could not register the event handlers: {e}");
+        }
+        if let Err(e) = gui::register(&context) {
+            error!("Could not register the GUI handlers: {e}");
         }
         commands::register(&context);
         debugcmd::register(&context);
@@ -80,6 +85,7 @@ impl Plugin for PumpkinSkins {
         tick::stop();
         jobs::shutdown();
         commands::shutdown();
+        gui::shutdown();
         // Storage writes through on every change; nothing else to flush.
         info!("PumpkinSkins {} unloaded", env!("CARGO_PKG_VERSION"));
         Ok(())
