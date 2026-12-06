@@ -1,0 +1,25 @@
+[workspace]
+members = [".", "crates/skins-core"]
+resolver = "3"
+
+[package]
+name = "pumpkin-skins"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "SkinsRestorer port for Pumpkin MC (Rust/WASM)."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+skins-core = { path = "crates/skins-core" }
+pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.2.2+26.3-26.60" }
+tracing = "0.1"
+
+[profile.release]
+lto = true
+opt-level = 3
+codegen-units = 1
+panic = "abort"
+strip = true
