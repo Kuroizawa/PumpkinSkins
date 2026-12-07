@@ -10,6 +10,8 @@
 #   scripts/dev.sh run           - deploy + run the server interactively (needs a TTY)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Keep the builder's home directory out of the binary (panic messages embed source paths).
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
 RUN="$ROOT/run"
 WASM="$ROOT/target/wasm32-wasip2/release/pumpkin_skins.wasm"
 HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
