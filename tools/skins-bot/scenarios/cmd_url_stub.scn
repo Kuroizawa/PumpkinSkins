@@ -1,0 +1,45 @@
+# Plan 06 B: the URL upload path and the other network commands against the LOCAL STUB (never a real
+# service): /skin url (+ variant), /skin set <url>, /skull url, /sr createcustom <name> <url>, /sr dump,
+# and the pure-text commands /skin search|edit|upload. Offline mode, the bot is an op.
+# config: pumpkin.selfRefresh=NOTICE
+# stub: on
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console op {bot}
+wait 1s
+cmd skin search creeper
+expect_chat "Find skins tagged creeper" 5s
+cmd skin edit
+expect_chat "Edit your skin with this online editor" 5s
+cmd skin upload
+expect_chat "Upload your skin at" 5s
+stub_mark
+cmd skin url https://example.com/a.png
+expect_chat "Uploading the skin" 5s
+expect_chat "Your skin changed." 15s
+expect_stub "POST /api.mineskin.org/v2/generate" 5s
+expect_stub "https://example.com/a.png" 5s
+expect_log "APPLY {bot}" 5s
+cmd skin url https://example.com/b.png slim
+expect_chat "Your skin changed." 15s
+expect_stub "variant\":\"slim" 5s
+cmd skin set https://example.com/c.png
+expect_chat "Your skin changed." 15s
+expect_stub "https://example.com/c.png" 5s
+cmd skull url https://example.com/d.png
+expect_chat "You received a skull." 15s
+expect_inv player_head 5s
+expect_stub "https://example.com/d.png" 5s
+console sr createcustom fromurl https://example.com/e.png
+expect_log "The skin fromurl was created." 15s
+expect_stub "https://example.com/e.png" 5s
+console sr setcustomname fromurl <gold>From URL
+expect_log "is now named From URL." 5s
+console sr dump
+expect_log "Uploading data to bytebin.lucko.me" 5s
+expect_log "Support data uploaded: https://bytebin.lucko.me/stubkey1" 15s
+expect_stub "POST /bytebin.lucko.me/post" 5s
+console sr applyskin {bot}
+expect_log "The player skin was refreshed." 15s
+expect_no_log "ERROR"

@@ -1,4 +1,5 @@
 # Plan 05: the history page lists previous skins (newest first) with the "Skin from" line.
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 3s
 console op {bot}
@@ -12,6 +13,9 @@ console sr createcustom skinb raw_skinsbot
 expect_log "The skin skinb was created." 10s
 cmd skin set skina
 expect_chat "Your skin changed." 10s
+# History entries are second-resolution (ties keep file order, as in Java): two seconds apart
+# make the newest-first order deterministic.
+wait 2s
 cmd skin set skinb
 expect_chat "Your skin changed." 10s
 cmd skins
@@ -19,8 +23,10 @@ expect_window "Select a Menu" 10s
 click_window 22
 expect_window "History Menu - Page 1" 10s
 expect_window_slot 0 player_head 3s
-expect_window_slot 0 skina 3s
+expect_window_slot 0 skinb 3s
 expect_window_slot 0 "Skin from" 3s
+expect_window_slot 1 player_head 3s
+expect_window_slot 1 skina 3s
 expect_window_slot 48 "Select Menu" 3s
 expect_window_slot 49 "Remove Skin" 3s
 expect_window_slot 50 empty 1s

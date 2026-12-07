@@ -1,5 +1,6 @@
 # Plan 04: with restrictSkinUrls enabled a URL of another domain is refused before any lookup; an
 # invalid URL is rejected with the upload hint.
+# config: pumpkin.selfRefresh=NOTICE
 # config: commands.restrictSkinUrls.enabled=true
 wait 3s
 cmd skin set https://evil.example.invalid/skin.png

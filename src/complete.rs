@@ -53,6 +53,7 @@ pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
             }
         }
         (Kind::Selftest { name }, out) => crate::selftest::on_job(name, out),
+        (Kind::UpdateCheck { cause }, out) => crate::update::on_result(cause, out),
         (Kind::Recommendations, _) => debug!("The recommendations feed finished"),
         (kind, _) => warn!("job {kind:?} finished with a mismatching output"),
     }

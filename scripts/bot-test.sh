@@ -10,6 +10,11 @@
 #       # config: pumpkin.selfRefresh=TRANSFER   plugin config key (dotted = nested YAML, value as is)
 #       # file: <name>=<path>                    fixture copied into the plugin data folder
 #       # plugins: path/to/extra.wasm            extra plugin copied next to ours
+#       # address: <text>                        handshake server address of the bot (BOT_HANDSHAKE_ADDRESS)
+#       # allow-log: <text>                      server log lines containing <text> are not plugin errors
+#       # stub: on                               start tools/stub/stub.py on BOT_STUB_PORT (default 25643)
+#                                                and map every web service of the plugin to it (test-only
+#                                                host map fixture); stopped by PID after the scenario
 #     `pumpkin.transferPort` is always set to BOT_PORT (a TRANSFER must come back to this server).
 #   env: BOT_PORT (default 25642), BOT_NAME (default SkinsBot), BOT_RUST_LOG (server log filter)
 #
@@ -46,9 +51,18 @@ if [ ${#scenarios[@]} -eq 0 ]; then
   for f in "$SCN_DIR"/*.scn; do scenarios+=("$f"); done
 fi
 
-SERVER_PID=""; BOT_PID=""; BOT2_PID=""
+SERVER_PID=""; BOT_PID=""; BOT2_PID=""; STUB_PID=""
+STUB_PORT="${BOT_STUB_PORT:-25643}"
+STUB_LOG="$OUT/stub.log"
+stop_stub() {
+  [ -z "$STUB_PID" ] && return 0
+  kill "$STUB_PID" 2>/dev/null || true
+  wait "$STUB_PID" 2>/dev/null || true
+  STUB_PID=""
+}
 cleanup() {
   local rc=$?
+  stop_stub
   if [ -n "$BOT_PID" ] && kill -0 "$BOT_PID" 2>/dev/null; then kill "$BOT_PID" 2>/dev/null || true; fi
   if [ -n "$BOT2_PID" ] && kill -0 "$BOT2_PID" 2>/dev/null; then kill "$BOT2_PID" 2>/dev/null || true; fi
   stop_server
@@ -153,6 +167,28 @@ write_scenario_files() {
   done
 }
 
+# `# stub: on`: the host map fixture (every service the plugin contacts -> the local stub).
+scenario_uses_stub() { grep -qE '^#[[:space:]]*stub:[[:space:]]*on' "$1"; }
+write_stub_hostmap() {
+  local dir="$OUT/plugins/data/PumpkinSkins" h
+  mkdir -p "$dir"
+  : > "$dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt"
+  for h in api.minecraftservices.com api.mojang.com sessionserver.mojang.com eclipse.skinsrestorer.net \
+           account.ely.by skinsystem.ely.by api.mineskin.org axolotl.skinsrestorer.net bytebin.lucko.me \
+           cool-skins.skinsrestorer.net api.github.com; do
+    echo "$h=$STUB_PORT" >> "$dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt"
+  done
+  echo "   stub host map -> $dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt (127.0.0.1:$STUB_PORT)"
+}
+start_stub() {
+  port_busy "$STUB_PORT" && { echo "FAIL stub port $STUB_PORT is in use"; return 1; }
+  : > "$STUB_LOG"
+  python3 "$ROOT/tools/stub/stub.py" --port "$STUB_PORT" --log "$STUB_LOG" > "$OUT/stub.out" 2>&1 &
+  STUB_PID=$!
+  for _ in $(seq 1 40); do port_busy "$STUB_PORT" && return 0; sleep 0.1; done
+  echo "FAIL the stub did not start"; return 1
+}
+
 # A `# plugins:` entry below examples/ is built on demand (an example consumer plugin of the API).
 prepare_scenario_plugins() {
   local scn="$1" list p dir
@@ -188,6 +224,7 @@ prepare_server() {
   copy_scenario_plugins "$1"
   write_scenario_config "$1"
   write_scenario_files "$1"
+  if scenario_uses_stub "$1"; then write_stub_hostmap; fi
   # Section-aware rewrite of run/pumpkin.toml.
   awk -v port="$PORT" '
     /^\[/ { sec=$0 }
@@ -214,13 +251,20 @@ prepare_server() {
 }
 
 start_server() {
-  mkfifo "$OUT/console"
+  local running_before
+  running_before="$(grep -c 'Server is now running' "$OUT/server.log" 2>/dev/null || true)"
+  [ "${1:-}" = "append" ] || running_before=0
+  [ -p "$OUT/console" ] || mkfifo "$OUT/console"
   # fd 3 keeps a writer open on the fifo so the server never reads EOF from stdin.
   exec 3<>"$OUT/console"
-  ( cd "$OUT" && RUST_LOG="$SERVER_RUST_LOG" exec ./pumpkin < "$OUT/console" > "$OUT/server.log" 2>&1 ) &
+  if [ "${1:-}" = "append" ]; then   # phase 2 of a restart scenario keeps the same log
+    ( cd "$OUT" && RUST_LOG="$SERVER_RUST_LOG" exec ./pumpkin < "$OUT/console" >> "$OUT/server.log" 2>&1 ) &
+  else
+    ( cd "$OUT" && RUST_LOG="$SERVER_RUST_LOG" exec ./pumpkin < "$OUT/console" > "$OUT/server.log" 2>&1 ) &
+  fi
   SERVER_PID=$!
   for _ in $(seq 1 240); do
-    if grep -q 'Server is now running' "$OUT/server.log" 2>/dev/null; then return 0; fi
+    if [ "$(grep -c 'Server is now running' "$OUT/server.log" 2>/dev/null || true)" -gt "$running_before" ]; then return 0; fi
     kill -0 "$SERVER_PID" 2>/dev/null || break
     sleep 0.25
   done
@@ -241,11 +285,19 @@ for scn in "${scenarios[@]}"; do
   fi
   if port_busy "$PORT"; then echo "FAIL port $PORT is already in use (another bot-test run?)"; total_fail=1; break; fi
   prepare_server "$scn"
+  # `# address: <text>`: the server address the bot puts into its handshake (default: the host).
+  addr="$(grep -E '^#[[:space:]]*address:' "$scn" | head -1 | sed -E 's/^#[[:space:]]*address:[[:space:]]*//' || true)"
+  if [ -n "$addr" ]; then export BOT_HANDSHAKE_ADDRESS="$addr"; else unset BOT_HANDSHAKE_ADDRESS; fi
+  stub_args=()
+  if scenario_uses_stub "$scn"; then
+    if ! start_stub; then total_fail=1; continue; fi
+    stub_args=(--stub-port "$STUB_PORT" --stub-log "$STUB_LOG")
+  fi
   if ! start_server; then total_fail=1; stop_server; continue; fi
   set +e
   "$BOT_BIN" --scenario "$scn" --port "$PORT" --name "$NAME" \
     --console "$OUT/console" --server-log "$OUT/server.log" \
-    --transcript "$RESULTS/$base.transcript" --report "$RESULTS/$base.report" "${verbose[@]}" &
+    --transcript "$RESULTS/$base.transcript" --report "$RESULTS/$base.report" "${stub_args[@]}" "${verbose[@]}" &
   BOT_PID=$!
   second="${scn%.scn}.bot2"
   if [ -f "$second" ]; then
@@ -258,6 +310,22 @@ for scn in "${scenarios[@]}"; do
   fi
   wait "$BOT_PID"; rc=$?
   BOT_PID=""
+  # A companion <name>.phase2 scenario is played after a clean stop and a restart of the server on
+  # the SAME data folder (persistence across a restart; the server log continues).
+  phase2="${scn%.scn}.phase2"
+  if [ -f "$phase2" ] && [ "$rc" -eq 0 ]; then
+    echo "-- restarting the server (data folder kept), phase 2: $(basename "$phase2")"
+    stop_server
+    exec 3>&- 2>/dev/null || true
+    if start_server append; then
+      "$BOT_BIN" --scenario "$phase2" --port "$PORT" --name "$NAME" \
+        --console "$OUT/console" --server-log "$OUT/server.log" \
+        --transcript "$RESULTS/$base.phase2.transcript" --report "$RESULTS/$base.phase2.report" "${stub_args[@]}" "${verbose[@]}"
+      rc=$?
+    else
+      rc=1
+    fi
+  fi
   if [ -n "$BOT2_PID" ]; then
     wait "$BOT2_PID"; rc2=$?
     BOT2_PID=""
@@ -267,6 +335,7 @@ for scn in "${scenarios[@]}"; do
   fi
   set -e
   stop_server
+  stop_stub
   exec 3>&- 2>/dev/null || true
   sed -i 's/\x1b\[[0-9;]*m//g' "$OUT/server.log"
   # Plugin errors are failures even when every assertion passed.
@@ -274,8 +343,12 @@ for scn in "${scenarios[@]}"; do
   # Broken pipe (os error 32)" are expected when a scenario quits right after a join; they are
   # not a plugin problem. GourdPerms logs "No such file or directory" once on its very first
   # start, when it reads a config.toml it has not written yet: its own message, filtered too.)
+  allow_args=(-e 'Writing packet failed: Broken pipe')
+  while IFS= read -r allowed; do
+    [ -n "$allowed" ] && allow_args+=(-e "$allowed")
+  done < <({ grep -E '^#[[:space:]]*allow-log:' "$scn" || true; } | sed -E 's/^#[[:space:]]*allow-log:[[:space:]]*//')
   if grep -E -i 'panicked|wasm trap|wasm backtrace|store failed| ERROR ' "$OUT/server.log" \
-      | grep -v 'Writing packet failed: Broken pipe' \
+      | grep -v -F "${allow_args[@]}" \
       > "$RESULTS/$base.errors" \
       && [ -s "$RESULTS/$base.errors" ]; then
     echo "FAIL server log has errors (target/bot-server/results/$base.errors):"

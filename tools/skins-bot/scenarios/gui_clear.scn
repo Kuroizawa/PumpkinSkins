@@ -1,5 +1,6 @@
 # Plan 05: the barrier (slot 49) closes the window and runs `/skin clear`.
 # NETWORK: clearing re-resolves the default skin of the bot's name through Mojang.
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 3s
 console skinsdebug setraw {bot} eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYTAwMDEifX19

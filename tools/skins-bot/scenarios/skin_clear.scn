@@ -1,5 +1,6 @@
 # Plan 04: /skin clear removes the stored skin and answers with the Java text.
 # NETWORK: clearing re-resolves the default skin of the bot's name through Mojang.
+# config: pumpkin.selfRefresh=NOTICE
 wait 3s
 console skinsdebug setraw {bot} CLEARVALUEAAAA
 expect_log "raw skin raw_skinsbot" 10s

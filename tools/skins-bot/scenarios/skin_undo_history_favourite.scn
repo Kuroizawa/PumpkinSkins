@@ -1,4 +1,5 @@
 # Plan 04: undo, history, favourite, favourites (offline: two custom skins from setraw).
+# config: pumpkin.selfRefresh=NOTICE
 wait 3s
 console op {bot}
 console skinsdebug setraw {bot} HISTORYVALUEAAAA

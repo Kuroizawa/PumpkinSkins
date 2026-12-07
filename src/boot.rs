@@ -162,6 +162,19 @@ pub fn boot(data_dir: &str) {
         return;
     }
 
+    // 1b. test-only HTTP host map (a fixture file that production folders never contain)
+    if let Ok(Some(bytes)) = fs.read(crate::http::HOSTMAP_FILE) {
+        let map = crate::http::parse_hostmap(&String::from_utf8_lossy(&bytes));
+        warn!(
+            "TEST ONLY: {} is present; HTTP requests to {:?} go to 127.0.0.1 over plain HTTP",
+            crate::http::HOSTMAP_FILE,
+            map.iter().map(|(h, p)| format!("{h}={p}")).collect::<Vec<_>>()
+        );
+        crate::http::set_hostmap(map);
+    } else {
+        crate::http::set_hostmap(Vec::new());
+    }
+
     // 2. config
     let cfg = load_config(&mut fs);
 

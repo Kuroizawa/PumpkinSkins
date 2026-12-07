@@ -1,14 +1,21 @@
-# Feasibility experiment 2 (self refresh through the Transfer packet): a skin change reconnects
-# the player automatically; after the reconnect the stored skin is applied before the join.
-# config: pumpkin.selfRefresh=TRANSFER
+# Default config (pumpkin.selfRefresh is TRANSFER): a skin change reconnects the player
+# automatically; after the reconnect the stored skin is applied before the join and the player is
+# not transferred a second time. Host = the address the bot connected with (handshake address).
+# config: api.fetchRecommendedSkins=false
 wait 3s
 mark
 console skinsdebug setraw {bot} TRANSFERSKINVALUEBB
-expect_log "TRANSFER" 10s
+expect_log "TRANSFER {bot} -> 127.0.0.1:" 10s
 follow_transfer 10s
 expect_skin {bot} TRANSFERSKINVALUEBB 10s
 wait 2s
 console skinsdebug info {bot}
 expect_log "skinsdebug: INFO {bot}" 5s
 expect_log "transfersDone=1" 5s
+expect_log "selfRefresh=TRANSFER" 5s
+# loop guard: a second change right after the reconnect is a notice, not another transfer
+mark
+console skinsdebug setraw {bot} TRANSFERSKINVALUECC
+expect_chat "Rejoin the server to see the change yourself." 10s
+expect_no_log "TRANSFER {bot} ->"
 expect_no_log "ERROR"

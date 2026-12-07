@@ -1,5 +1,6 @@
 # Plan 04: /sr info skin, /sr drop skin and /sr info player on a stored custom skin.
 # NETWORK: a dropped skin is searched as a player name afterwards.
+# config: pumpkin.selfRefresh=NOTICE
 wait 3s
 console skinsdebug setraw {bot} INFODROPVALUEAAAA
 expect_log "raw skin raw_skinsbot" 10s

@@ -2,6 +2,7 @@
 # for with the lock texture and only the "no permission" line, and a skin named like himself
 # (the ownskin rule) as selectable. A click on the locked one closes the window and /skin set
 # answers with the permission error (spec08 §3.5, §5.4).
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 # config: commands.perSkinPermissions=true
 # config: commands.perSkinPermissionsConsent=I will follow the rules

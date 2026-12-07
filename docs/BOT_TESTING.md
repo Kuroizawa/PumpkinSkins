@@ -7,8 +7,9 @@ player-info add/remove decoding, the Transfer packet and the steps `expect_skin`
     BOT_PORT=25642 scripts/bot-test.sh [--no-build] [-v] [scenario...]
 
 Each scenario gets a fresh throwaway server in `target/bot-server/` (offline mode, port `BOT_PORT`).
-`# config: pumpkin.selfRefresh=TRANSFER` header lines become nested YAML in the plugin's
-`config.yml`; `pumpkin.transferPort` is always the bot port. A `<name>.bot2` file is played by a
+`# config: api.fetchRecommendedSkins=false` header lines become nested YAML in the plugin's
+`config.yml`; `pumpkin.transferPort` is always the bot port. `pumpkin.selfRefresh` defaults to `TRANSFER`: scenarios
+that do not want the reconnect set `# config: pumpkin.selfRefresh=NOTICE`. A `<name>.bot2` file is played by a
 second bot `SkinsBot2` at the same time; both sync through chat (`console tellraw @a "TOKEN"` /
 `expect_chat TOKEN`). Skins are injected offline with `skinsdebug setraw <player> <value> [signature]`;
 `set_notch_signed` is the only scenario that uses the network (Mojang, name `Notch`).
@@ -41,3 +42,41 @@ Known issue measured, not in the suite: `docs/port/findings/gui_stale_close.scn.
 and `} }` instead of `}}` (the parser rejects doubled braces). `offline_warning.scn` checks the
 offline-mode warning on join; scenarios that assert on chat silence disable it with
 `# config: login.offlineModeWarning.enabled=false`.
+
+## Plan 06: commands, network failures, load, reload, proxy, update check
+
+Further header lines: `# address: <text>` (the handshake address the bot sends; a text that is no host name makes
+TRANSFER fall back to NOTICE), `# allow-log: <text>` (server log lines containing it are not plugin errors),
+`# stub: on` (see below).
+
+New steps: `tab_complete <text>` (`<sp>` = a trailing space) and `expect_suggestions <text|!text>...` (every entry must,
+or with `!` must not, be among the suggestions of the last completion; `=none` = empty list), `swarm <count> <spread-s> <hold-s> [prefix]` +
+`expect_swarm <min> [timeout]` (extra bots log in), `payload <channel> <hex|@file>` / `expect_payload` /
+`expect_no_payload` (plugin messages; the bot plays a proxy), `expect_log_count <text> <min>`, `expect_log_max <prefix>
+<max>` (a number after the prefix in the server log is at most max), `set_config <leaf>=<value>`, `expect_file`,
+`expect_no_file`, `expect_file_contains`, `stub <mode>` / `stub <host> <mode>` / `stub reset`, `stub_mark`,
+`expect_stub`, `expect_no_stub`, `expect_stub_count`. A companion `<name>.phase2` is played after a clean stop and a
+restart of the server on the same data folder.
+
+Scenarios: `cmd_url_stub` (`/skin search|edit|upload|url|set <url>`, `/skull url`, `/sr createcustom <name> <url>`,
+`/sr setcustomname`, `/sr dump`, `/sr applyskin`), `cmd_purgeolddata` (seeded player files, only the old ones go),
+`cmd_random`, `cmd_random_none`, `tab_complete` (`/skin`, `/sr`, `/skull`), `self_transfer` (default config),
+`self_notice`, `self_transfer_nohost`, `net_failures`, `net_midrequest`, `load_50_logins`, `reload_restart`
+(+ `.phase2`), `proxy_mode`, `proxy_marker_file`, `proxy_off`, `update_check`, `update_check_off`.
+
+### The local stub and the test-only host map (never talks to a real service)
+
+`tools/stub/stub.py` answers every web service the plugin contacts (Mojang, Eclipse, Ely.by, MineSkin, bytebin, the
+recommendations feed, GitHub releases). `scripts/bot-test.sh` starts it on `127.0.0.1:BOT_STUB_PORT` (default 25643)
+for a scenario with `# stub: on` and stops it by PID afterwards. It answers per host in a "mode" (`ok 500 429 429nr 404
+204 empty truncated wrongtype garbage redirect big slow hang drop`), switched by the `stub` step.
+
+To reach it the HTTP driver has a **test-only host map** (`src/http.rs`, `parse_hostmap`). It is off unless the plugin's
+data folder contains the file `DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt` (lines `host=port`), which nothing but the harness
+writes; the plugin logs a `TEST ONLY` warning when it finds it. A mapped host is requested as plain HTTP from
+`127.0.0.1:<port>` only (path `/<host>/<path>`), never from another address, and an unmapped host is unaffected.
+Do not create that file in a production data folder.
+
+Real-network checks stay read-only and SKIP on transport errors: the selftest `mojang_https_get`,
+`mojang_profile_lookup`, `update_check_release` and the scenarios `set_notch_signed` / `gui_clear` (Mojang name lookups).
+Uploads (MineSkin, bytebin) are only ever sent to the stub.

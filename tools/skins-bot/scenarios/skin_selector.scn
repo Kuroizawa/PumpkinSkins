@@ -1,4 +1,5 @@
 # Plan 04: the selector forms of /skin clear: name, uuid, undashed uuid, unknown player.
+# config: pumpkin.selfRefresh=NOTICE
 wait 3s
 console op {bot}
 cmd skin clear Somebody

@@ -1,0 +1,19 @@
+# Plan 06 B: /sr purgeolddata <days> removes only the stored PLAYER skins whose timestamp is non-zero
+# and older than the cut-off (spec02 §7.11, file adapter `timestamp < target`); newer skins, skins with
+# timestamp 0 and custom skins stay.
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+# file: skins/8667ba71-b85a-4004-af54-457a9734eed7.playerskin=purge_old.playerskin
+# file: skins/11111111-2222-3333-4444-555555555555.playerskin=purge_new.playerskin
+# file: skins/99999999-2222-3333-4444-555555555555.playerskin=purge_zero.playerskin
+# file: skins/keepme.customskin=purge_custom.customskin
+wait 3s
+expect_file skins/8667ba71-b85a-4004-af54-457a9734eed7.playerskin
+console sr purgeolddata 30
+expect_log "Old skin data was removed." 10s
+expect_no_file skins/8667ba71-b85a-4004-af54-457a9734eed7.playerskin 5s
+expect_file skins/11111111-2222-3333-4444-555555555555.playerskin
+expect_file skins/99999999-2222-3333-4444-555555555555.playerskin
+expect_file skins/keepme.customskin
+expect_no_log "ERROR"

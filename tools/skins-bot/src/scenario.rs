@@ -104,11 +104,21 @@ pub struct Ctx {
     pub port: u16,
     pub console: Option<String>,
     pub server_log: Option<String>,
+    /// The local stub server (`# stub: on`): control port, request log and read cursor.
+    pub stub_port: Option<u16>,
+    pub stub_log: Option<String>,
+    stub_cursor: usize,
+    payload_cursor: usize,
+    /// Directory of the scenario file (`@file` arguments are relative to it).
+    pub base_dir: Option<std::path::PathBuf>,
+    /// The bots of the last `swarm` step: expected count and finished results (connect ms or error).
+    swarm: Option<(usize, std::sync::Arc<std::sync::Mutex<Vec<Result<u128, String>>>>)>,
     log_cursor: usize,
     anchor: Vector3<i32>,
     saved: HashMap<String, Vector3<f64>>,
     vars: HashMap<String, String>,
     msg_cursor: usize,
+    suggest_id: i32,
     entity_cursor: usize,
     entity_mark: usize,
     pickup_cursor: usize,
@@ -172,11 +182,18 @@ impl Ctx {
             port,
             console,
             server_log,
+            stub_port: None,
+            stub_log: None,
+            stub_cursor: 0,
+            payload_cursor: 0,
+            base_dir: None,
+            swarm: None,
             log_cursor,
             anchor: Vector3::new(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32),
             saved: HashMap::new(),
             vars: HashMap::new(),
             msg_cursor: 0,
+            suggest_id: 0,
             entity_cursor: 0,
             entity_mark: 0,
             pickup_cursor: 0,
@@ -324,6 +341,7 @@ impl Ctx {
     async fn exec(&mut self, step: &Step) -> Result<Outcome, String> {
         let a: Vec<String> = step.args.iter().map(|s| self.subst(s)).collect();
         let joined = a.join(" ");
+        let joined_sp = joined.replace("<sp>", " ");
         let bot = &self.bot;
         match step.op.as_str() {
             // ---------------------------------------------------------------- actions
@@ -337,6 +355,255 @@ impl Ctx {
             "cmd" => {
                 bot.command(joined.trim_start_matches('/')).await?;
                 Ok(Outcome::Ok)
+            }
+            "stub" => {
+                // stub <mode> | stub <host> <mode> | stub reset: switch the behaviour of the stub.
+                let port = self.stub_port.ok_or("no --stub-port (the scenario needs `# stub: on`)")?;
+                let path = match a.as_slice() {
+                    [m] if m == "reset" => "/__reset".to_string(),
+                    [m] => format!("/__mode/{m}"),
+                    [h, m] => format!("/__mode/{h}/{m}"),
+                    _ => return Err("stub <mode> | stub <host> <mode> | stub reset".to_string()),
+                };
+                bot.transcript.log(&format!(">> stub {path}"));
+                let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("stub: {e}"))?;
+                write!(c, "GET {path} HTTP/1.0\r\n\r\n").map_err(|e| format!("stub: {e}"))?;
+                let mut out = String::new();
+                std::io::Read::read_to_string(&mut c, &mut out).map_err(|e| format!("stub: {e}"))?;
+                if !out.contains(" 200 ") {
+                    return Err(format!("stub answered: {out}"));
+                }
+                Ok(Outcome::Ok)
+            }
+            "expect_file" | "expect_no_file" | "expect_file_contains" => {
+                // expect_file <path> [timeout] | expect_no_file <path> [timeout]
+                // | expect_file_contains <path> <text> [timeout]: paths are relative to the plugin
+                // data folder of the throw-away server (plugins/data/PumpkinSkins).
+                let rel = a.first().ok_or("expect_file <path>")?.clone();
+                if rel.contains("..") {
+                    return Err("path may not contain ..".to_string());
+                }
+                let log = self.server_log.clone().ok_or("no --server-log")?;
+                let dir = std::path::Path::new(&log).parent().ok_or("bad server log path")?.join("plugins/data/PumpkinSkins");
+                let file = dir.join(&rel);
+                let needle = if step.op == "expect_file_contains" { Some(a.get(1).ok_or("expect_file_contains <path> <text>")?.clone()) } else { None };
+                let t = Self::timeout_arg(&a, if needle.is_some() { 2 } else { 1 }, if step.op == "expect_no_file" { 0.0 } else { 3.0 })?;
+                let want = step.op != "expect_no_file";
+                let found = self
+                    .poll(t, |_| {
+                        let text = std::fs::read(&file).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+                        let ok = match (&needle, &text) {
+                            (Some(n), Some(t)) => t.contains(n.as_str()),
+                            (None, t) => t.is_some(),
+                            _ => false,
+                        };
+                        (ok == want).then_some(())
+                    })
+                    .await;
+                Ok(match found {
+                    Some(()) => Outcome::Pass(rel),
+                    None => Outcome::Fail(format!("file {rel}: {} (checked {})", if want { "missing or without the text" } else { "still exists" }, file.display())),
+                })
+            }
+            "set_config" => {
+                // set_config <key>=<value>: edit config.yml of the throw-away server on disk (the
+                // last dotted segment names the line and must be unique in the file; a plugin
+                // `reload` or restart then picks it up).
+                let kv = joined.clone();
+                let (key, value) = kv.split_once('=').ok_or("set_config <dotted.key>=<value>")?;
+                let leaf = key.rsplit('.').next().unwrap_or(key);
+                let log = self.server_log.clone().ok_or("no --server-log")?;
+                let file = std::path::Path::new(&log).parent().ok_or("bad server log path")?.join("plugins/data/PumpkinSkins/config.yml");
+                let text = std::fs::read_to_string(&file).map_err(|e| format!("read config.yml: {e}"))?;
+                let mut hits = 0;
+                let out: Vec<String> = text
+                    .lines()
+                    .map(|l| {
+                        let t = l.trim_start();
+                        if t.strip_prefix(leaf).is_some_and(|r| r.starts_with(':')) {
+                            hits += 1;
+                            let indent = &l[..l.len() - t.len()];
+                            format!("{indent}{leaf}: {value}")
+                        } else {
+                            l.to_string()
+                        }
+                    })
+                    .collect();
+                if hits != 1 {
+                    return Err(format!("set_config: {hits} lines named {leaf}: in config.yml (need exactly 1)"));
+                }
+                std::fs::write(&file, out.join("\n") + "\n").map_err(|e| format!("write config.yml: {e}"))?;
+                bot.transcript.log(&format!(">> config {leaf}: {value}"));
+                Ok(Outcome::Ok)
+            }
+            "log_rewind" => {
+                // Search the whole server log again (also what happened before the bot joined).
+                self.log_cursor = 0;
+                Ok(Outcome::Ok)
+            }
+            "stub_mark" => {
+                self.stub_cursor = self.stub_log.as_deref().and_then(|p| std::fs::read(p).ok()).map_or(0, |b| b.len());
+                Ok(Outcome::Ok)
+            }
+            "expect_stub" | "expect_no_stub" | "expect_stub_count" => {
+                // expect_stub <needle> [timeout] | expect_no_stub <needle> [timeout] | expect_stub_count <needle> <n> [timeout]
+                let needle = a.first().ok_or("expect_stub <needle> ...")?.clone();
+                let (count, ti) = if step.op == "expect_stub_count" {
+                    (Some(a.get(1).ok_or("expect_stub_count <needle> <n> [timeout]")?.parse::<usize>().map_err(|_| "bad count")?), 2)
+                } else {
+                    (None, 1)
+                };
+                let want_hit = step.op != "expect_no_stub";
+                let t = Self::timeout_arg(&a, ti, if want_hit { 5.0 } else { 0.0 })?;
+                let path = self.stub_log.clone().ok_or("no --stub-log (the scenario needs `# stub: on`)")?;
+                let read = |c: &Self| -> Vec<String> {
+                    let bytes = std::fs::read(&path).unwrap_or_default();
+                    let tail = bytes.get(c.stub_cursor.min(bytes.len())..).unwrap_or_default();
+                    String::from_utf8_lossy(tail).lines().filter(|l| l.contains(&needle)).map(str::to_string).collect()
+                };
+                let found = self
+                    .poll(t, |c| {
+                        let hits = read(c);
+                        match count {
+                            Some(n) => (hits.len() == n).then(|| format!("{} requests", hits.len())),
+                            None if want_hit => hits.first().cloned(),
+                            None => hits.first().map(|h| format!("!{h}")),
+                        }
+                    })
+                    .await;
+                Ok(match (count, want_hit, found) {
+                    (Some(n), _, Some(m)) => Outcome::Pass(format!("{m} (wanted {n})")),
+                    (Some(n), _, None) => Outcome::Fail(format!("wanted {n} requests with \"{needle}\", got {}", read(self).len())),
+                    (None, true, Some(h)) => Outcome::Pass(h),
+                    (None, true, None) => Outcome::Fail(format!("the stub saw no request containing \"{needle}\"")),
+                    (None, false, Some(h)) => Outcome::Fail(format!("the stub saw: {}", h.trim_start_matches('!'))),
+                    (None, false, None) => Outcome::Pass(String::new()),
+                })
+            }
+            "swarm" => {
+                // swarm <count> <spread-seconds> <hold-seconds> [prefix]: <count> extra bots log in,
+                // spread evenly over <spread-seconds>, stay <hold-seconds>, leave. Returns at once.
+                let n: usize = a.first().ok_or("swarm <count> <spread-s> <hold-s> [prefix]")?.parse().map_err(|_| "bad count")?;
+                let spread: f64 = a.get(1).ok_or("swarm <count> <spread-s> <hold-s> [prefix]")?.parse().map_err(|_| "bad spread")?;
+                let hold: f64 = a.get(2).ok_or("swarm <count> <spread-s> <hold-s> [prefix]")?.parse().map_err(|_| "bad hold")?;
+                let prefix = a.get(3).cloned().unwrap_or_else(|| "Swarm".to_string());
+                let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                for i in 0..n {
+                    let (host, port, results) = (self.host.clone(), self.port, results.clone());
+                    let name = format!("{prefix}{i:03}");
+                    let delay = Duration::from_secs_f64(spread * i as f64 / n.max(1) as f64);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(delay).await;
+                        let t0 = Instant::now();
+                        let tr = std::sync::Arc::new(crate::net::Transcript::new(None, false));
+                        match Bot::connect(&host, port, &name, tr).await {
+                            Ok(b) => {
+                                results.lock().unwrap_or_else(|e| e.into_inner()).push(Ok(t0.elapsed().as_millis()));
+                                tokio::time::sleep(Duration::from_secs_f64(hold)).await;
+                                b.disconnect().await;
+                            }
+                            Err(e) => results.lock().unwrap_or_else(|e| e.into_inner()).push(Err(format!("{name}: {e}"))),
+                        }
+                    });
+                }
+                self.swarm = Some((n, results));
+                bot.transcript.log(&format!(">> swarm of {n} bots over {spread}s, hold {hold}s"));
+                Ok(Outcome::Ok)
+            }
+            "expect_swarm" => {
+                // expect_swarm <min-joined> [timeout]: every swarm bot has finished (or failed) and at
+                // least <min-joined> got in; prints the connect times.
+                let min: usize = a.first().ok_or("expect_swarm <min-joined> [timeout]")?.parse().map_err(|_| "bad count")?;
+                let t = Self::timeout_arg(&a, 1, 60.0)?;
+                let (n, results) = self.swarm.clone().ok_or("no swarm started")?;
+                let done = self.poll(t, |_| (results.lock().unwrap_or_else(|e| e.into_inner()).len() >= n).then_some(())).await;
+                let r = results.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let ok: Vec<u128> = r.iter().filter_map(|x| x.as_ref().ok().copied()).collect();
+                let errs: Vec<&String> = r.iter().filter_map(|x| x.as_ref().err()).collect();
+                let max = ok.iter().copied().max().unwrap_or(0);
+                let mean = if ok.is_empty() { 0 } else { ok.iter().sum::<u128>() / ok.len() as u128 };
+                let detail = format!("joined {}/{n}, connect ms mean {mean} max {max}, failures {:?}", ok.len(), errs.iter().take(3).collect::<Vec<_>>());
+                Ok(if done.is_some() && ok.len() >= min { Outcome::Pass(detail) } else { Outcome::Fail(detail) })
+            }
+            "payload" => {
+                // payload <channel> <hex | @file>: a serverbound plugin message (the proxy's side).
+                let channel = a.first().ok_or("payload <channel> <hex|@file>")?.clone();
+                let arg = a.get(1).ok_or("payload <channel> <hex|@file>")?.clone();
+                let hex = match arg.strip_prefix('@') {
+                    Some(f) => {
+                        let base = self.base_dir.clone().unwrap_or_default();
+                        std::fs::read_to_string(base.join(f)).map_err(|e| format!("read {f}: {e}"))?
+                    }
+                    None => arg,
+                };
+                let hex: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
+                if hex.len() % 2 != 0 {
+                    return Err("odd number of hex digits".to_string());
+                }
+                let mut bytes = Vec::with_capacity(hex.len() / 2);
+                for i in (0..hex.len()).step_by(2) {
+                    bytes.push(u8::from_str_radix(hex.get(i..i + 2).ok_or("bad hex")?, 16).map_err(|_| "bad hex digit")?);
+                }
+                bot.custom_payload(&channel, &bytes).await?;
+                Ok(Outcome::Ok)
+            }
+            "expect_payload" | "expect_no_payload" => {
+                // expect_payload <channel> <ascii-text> [timeout]: a plugin message of the server
+                // (since the last mark) on <channel> contains the text.
+                let channel = a.first().ok_or("expect_payload <channel> <text> [timeout]")?.clone();
+                let needle = a.get(1).ok_or("expect_payload <channel> <text> [timeout]")?.clone();
+                let want = step.op == "expect_payload";
+                let t = Self::timeout_arg(&a, 2, if want { 5.0 } else { 0.0 })?;
+                let found = self
+                    .poll(t, |c| {
+                        let s = lock(&c.bot.state);
+                        let hit = s.payloads.iter().enumerate().skip(c.payload_cursor).find(|(_, (ch, d))| {
+                            *ch == channel && d.windows(needle.len().max(1)).any(|w| w == needle.as_bytes())
+                        }).map(|(i, (_, d))| (i, d.len()));
+                        drop(s);
+                        hit.map(|(i, n)| {
+                            c.payload_cursor = i;
+                            n
+                        })
+                    })
+                    .await;
+                Ok(match (want, found) {
+                    (true, Some(n)) => Outcome::Pass(format!("{n} bytes")),
+                    (true, None) => Outcome::Fail(format!("no plugin message on {channel} containing \"{needle}\"")),
+                    (false, Some(_)) => Outcome::Fail(format!("a plugin message on {channel} contains \"{needle}\"")),
+                    (false, None) => Outcome::Pass(String::new()),
+                })
+            }
+            "tab_complete" => {
+                // tab_complete <text>: the command line without the slash; the answer is checked
+                // by `expect_suggestions`.
+                lock(&bot.state).suggestions = None;
+                self.suggest_id += 1;
+                bot.tab_complete(self.suggest_id, &format!("/{joined_sp}")).await?;
+                Ok(Outcome::Ok)
+            }
+            "expect_suggestions" => {
+                // expect_suggestions <value|!value|=none>...: every plain value is offered, every
+                // `!value` is not, `=none` means an empty list.
+                let want = a.clone();
+                let id = self.suggest_id;
+                let found = self
+                    .poll(Duration::from_secs(5), |c| lock(&c.bot.state).suggestions.clone().filter(|(rid, _)| *rid == id))
+                    .await;
+                let Some((_, got)) = found else { return Ok(Outcome::Fail("no suggestions answer".to_string())) };
+                for w in &want {
+                    let ok = if w == "=none" {
+                        got.is_empty()
+                    } else if let Some(n) = w.strip_prefix('!') {
+                        !got.iter().any(|g| g == n)
+                    } else {
+                        got.iter().any(|g| g == w)
+                    };
+                    if !ok {
+                        return Ok(Outcome::Fail(format!("{w:?} not satisfied by {got:?}")));
+                    }
+                }
+                Ok(Outcome::Pass(format!("{got:?}")))
             }
             "wait" => {
                 let d = parse_duration(a.first().map_or("1s", String::as_str))?;
@@ -1125,6 +1392,39 @@ impl Ctx {
                     (true, None) => Outcome::Fail(format!("server log has no line containing \"{needle}\"")),
                     (false, Some(h)) => Outcome::Fail(format!("server log line: {}", h.trim_start_matches('!').chars().take(300).collect::<String>())),
                     (false, None) => Outcome::Pass(String::new()),
+                })
+            }
+            "expect_log_count" => {
+                // expect_log_count <needle> <min> [timeout]: at least <min> server log lines (since the last mark) contain <needle>.
+                let needle = a.first().ok_or("expect_log_count <needle> <min> [timeout]")?.clone();
+                let min: usize = a.get(1).ok_or("expect_log_count <needle> <min> [timeout]")?.parse().map_err(|_| "bad count")?;
+                let t = Self::timeout_arg(&a, 2, 5.0)?;
+                let found = self.poll(t, |c| {
+                    let n = c.read_log_tail().lines().filter(|l| l.contains(&needle)).count();
+                    (n >= min).then_some(n)
+                }).await;
+                Ok(match found {
+                    Some(n) => Outcome::Pass(format!("{n} lines")),
+                    None => Outcome::Fail(format!("fewer than {min} log lines contain \"{needle}\"")),
+                })
+            }
+            "expect_log_max" => {
+                // expect_log_max <prefix> <max> [timeout]: a server log line (since the last mark) contains
+                // <prefix> followed by a number, and that number is at most <max> (a measured value).
+                let prefix = a.first().ok_or("expect_log_max <prefix> <max> [timeout]")?.clone();
+                let max: u64 = a.get(1).ok_or("expect_log_max <prefix> <max> [timeout]")?.parse().map_err(|_| "bad max")?;
+                let t = Self::timeout_arg(&a, 2, 5.0)?;
+                let found = self.poll(t, |c| {
+                    c.read_log_tail().lines().find_map(|l| {
+                        let rest = l.split_once(prefix.as_str())?.1;
+                        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                        digits.parse::<u64>().ok()
+                    })
+                }).await;
+                Ok(match found {
+                    Some(n) if n <= max => Outcome::Pass(format!("{prefix}{n} <= {max}")),
+                    Some(n) => Outcome::Fail(format!("{prefix}{n} is above {max}")),
+                    None => Outcome::Fail(format!("server log has no line with \"{prefix}\" and a number")),
                 })
             }
             "expect_dead" => {

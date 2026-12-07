@@ -1,0 +1,64 @@
+# Plan 06 C5 (spec04 §1.2): `/sr reload` applies every config key live EXCEPT commands.disable*Command,
+# server.proxyMode.*, advanced.enablePaperJoinListener and api.fetchRecommendedSkins, which need a restart.
+# Phase 1 (this file): live keys via /sr reload, a not-live key does nothing until the restart, and the
+# data (stored skin, history, favourites, cooldown) is written. Phase 2 (reload_restart.phase2) runs after a
+# real server restart on the same data folder. The bot is not an op (cooldowns apply).
+# config: pumpkin.selfRefresh=NOTICE
+# stub: on
+# allow-log: An unexpected error occurred while executing a command
+# config: commands.skinChangeCooldown=30
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console skinsdebug setraw {bot} RELOADVALUEAAAA
+expect_log "raw skin raw_skinsbot" 10s
+# --- live key: commands.skinChangeCooldown 30 -> 0: two changes in a row
+set_config skinChangeCooldown=0
+console sr reload
+expect_log "The configuration and locale files were reloaded." 10s
+cmd skin set raw_skinsbot
+expect_chat "Your skin changed." 10s
+cmd skin set raw_skinsbot
+expect_chat "Your skin changed." 10s
+cmd skin favourite
+expect_chat "to your favourites" 10s
+# --- live key: advanced.noConnections true: no request leaves the server; false again: lookups work
+set_config noConnections=true
+console sr reload
+expect_log "The configuration and locale files were reloaded." 10s
+stub_mark
+mark
+cmd skin set Zlive1
+wait 2s
+expect_no_stub api.minecraftservices.com 1s
+expect_no_chat "Your skin changed." 1s
+set_config noConnections=false
+console sr reload
+expect_log "The configuration and locale files were reloaded." 10s
+# (the failed lookup set the 5 s error cooldown of commands.skinErrorCooldown)
+wait 6s
+stub_mark
+cmd skin set Zlive2
+expect_chat "Your skin changed." 15s
+expect_stub "POST /api.minecraftservices.com" 5s
+# --- NOT live: commands.disableSkinCommand and api.fetchRecommendedSkins change nothing before a restart
+stub_mark
+set_config disableSkinCommand=true
+set_config fetchRecommendedSkins=true
+console sr reload
+expect_log "The configuration and locale files were reloaded." 10s
+wait 3s
+expect_no_stub cool-skins 1s
+cmd skin set raw_skinsbot
+expect_chat "Your skin changed." 10s
+# --- data for the restart: a long cooldown is now stored (300 s), a history entry and a favourite exist
+set_config skinChangeCooldown=300
+console sr reload
+expect_log "The configuration and locale files were reloaded." 10s
+cmd skin set raw_skinsbot
+expect_chat "Your skin changed." 10s
+cmd skin set raw_skinsbot
+expect_chat "You can change your skin again in" 10s
+console skinsdebug info {bot}
+expect_log "stored[" 5s
+expect_no_log "ERROR"

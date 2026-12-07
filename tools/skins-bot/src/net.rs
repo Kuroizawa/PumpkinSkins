@@ -27,7 +27,7 @@ use pumpkin_protocol::java::client::play::{
     CPlayDisconnect, CPlayPing, CPlayerPosition, CRemoveEntities, CRespawn, CSetContainerContent,
     CSetContainerSlot, CCloseContainer, COpenScreen, CSetHealth, CSetPlayerInventory, CSetSelectedSlot, CSpawnEntity,
     CStartConfiguration, CSystemChatMessage, CTakeItemEntity, CActionBar, CTitleText,
-    CEntityPositionSync, CGameEvent, CSetCamera, CUpdateAttributes, CUpdateEntityPos, CUpdateEntityPosRot,
+    CEntityPositionSync, CCommandSuggestions, CCustomPayload, CGameEvent, CSetCamera, CUpdateAttributes, CUpdateEntityPos, CUpdateEntityPosRot,
 };
 use pumpkin_protocol::java::packet_decoder::TCPNetworkDecoder;
 use pumpkin_protocol::java::packet_encoder::TCPNetworkEncoder;
@@ -37,7 +37,7 @@ use pumpkin_protocol::java::server::config::{
 use pumpkin_protocol::java::server::handshake::SHandShake;
 use pumpkin_protocol::java::server::login::{SLoginAcknowledged, SLoginStart};
 use pumpkin_protocol::java::server::play::{
-    SChatCommand, SChunkBatch, SClickSlot, SCloseContainer, SClientCommand, SConfirmTeleport, SKeepAlive,
+    SChatCommand, SCommandSuggestion, SCustomPayload, SChunkBatch, SClickSlot, SCloseContainer, SClientCommand, SConfirmTeleport, SKeepAlive,
     SPlayPong, SPlayerAction, SPlayerInput, SPlayerLoaded, SPlayerPositionRotation,
     SPlayerRotation, SSetHeldItem, SUseItem, SUseItemOn, SlotActionType, Status,
 };
@@ -253,6 +253,10 @@ pub struct State {
     /// Close Container packets received.
     pub windows_closed: u32,
     pub messages: Vec<Message>,
+    /// The last tab-completion answer: `(request id, suggestion values)`.
+    pub suggestions: Option<(i32, Vec<String>)>,
+    /// Plugin messages received in the play state: `(channel, data)`.
+    pub payloads: Vec<(String, Vec<u8>)>,
     pub item_entities: Vec<ItemEntity>,
     pub pickups: Vec<Pickup>,
     pub blocks: HashMap<(i32, i32, i32), String>,
@@ -382,7 +386,7 @@ impl Bot {
 
         send(&writer, &SHandShake {
             protocol_version: VarInt(CURRENT_MC_VERSION.protocol_version()),
-            server_address: host.into(),
+            server_address: std::env::var("BOT_HANDSHAKE_ADDRESS").unwrap_or_else(|_| host.to_string()).into(),
             server_port: port,
             next_state: if transfer { ConnectionState::Transfer } else { ConnectionState::Login },
         })
@@ -496,6 +500,18 @@ impl Bot {
         let mut g = self.sequence.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *g += 1;
         *g
+    }
+
+    /// Send a serverbound plugin message (what a proxy does towards its backend).
+    pub async fn custom_payload(&self, channel: &str, data: &[u8]) -> Result<(), String> {
+        self.transcript.log(&format!(">> payload {channel} ({} bytes)", data.len()));
+        send(&self.writer, &SCustomPayload { channel, data }).await
+    }
+
+    /// Ask for tab completions of `text` (without the leading slash).
+    pub async fn tab_complete(&self, id: i32, text: &str) -> Result<(), String> {
+        self.transcript.log(&format!(">> tab-complete #{id}: /{text}"));
+        send(&self.writer, &SCommandSuggestion { id: pumpkin_protocol::VarInt(id), command: text }).await
     }
 
     pub async fn command(&self, cmd: &str) -> Result<(), String> {
@@ -860,6 +876,8 @@ async fn reader_loop(
     let id_batch_end = id_of::<CChunkBatchEnd>();
     let id_system_chat = id_of::<CSystemChatMessage>();
     let id_action_bar = id_of::<CActionBar>();
+    let id_suggestions = id_of::<CCommandSuggestions>();
+    let id_custom_payload = id_of::<CCustomPayload>();
     let id_title = id_of::<CTitleText>();
     let id_health = id_of::<CSetHealth>();
     let id_container_content = id_of::<CSetContainerContent>();
@@ -1030,6 +1048,25 @@ async fn reader_loop(
                 let text = comp.get_text();
                 tr.log(&format!("<< {kind}: {text}"));
                 lock(&state).messages.push(Message { kind, text });
+            } else if id == id_custom_payload {
+                let channel = s.get_str().map_err(|e| e.to_string())?.to_string();
+                let data = s.to_vec();
+                tr.log(&format!("<< payload {channel} ({} bytes): {}", data.len(), data.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+                lock(&state).payloads.push((channel, data));
+            } else if id == id_suggestions {
+                let rid = s.get_var_int().map_err(|e| e.to_string())?.0;
+                let _start = s.get_var_int().map_err(|e| e.to_string())?;
+                let _len = s.get_var_int().map_err(|e| e.to_string())?;
+                let n = s.get_var_int().map_err(|e| e.to_string())?.0;
+                let mut values = Vec::new();
+                for _ in 0..n.clamp(0, 4096) {
+                    values.push(s.get_str().map_err(|e| e.to_string())?.to_string());
+                    if s.get_bool().map_err(|e| e.to_string())? {
+                        break; // a tooltip follows: the plugin never sends one
+                    }
+                }
+                tr.log(&format!("<< suggestions #{rid}: {values:?}"));
+                lock(&state).suggestions = Some((rid, values));
             } else if id == id_health {
                 let h = CSetHealth::read(&mut s, v).map_err(|e| e.to_string())?;
                 let mut st = lock(&state);

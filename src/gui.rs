@@ -42,12 +42,23 @@ use crate::text::to_text_component;
 use crate::tick::{Later, run_later};
 use crate::util::{now_secs, to_uuid, to_wit};
 
-/// The window every skins page uses (6 rows).
-const SCREEN: Screen = Screen::Generic9x6;
+/// The window of an inventory of `rows` rows (the skins pages use 6; a proxy may send 1 to 6).
+const fn screen_for(rows: u8) -> Screen {
+    match rows {
+        1 => Screen::Generic9x1,
+        2 => Screen::Generic9x2,
+        3 => Screen::Generic9x3,
+        4 => Screen::Generic9x4,
+        5 => Screen::Generic9x5,
+        _ => Screen::Generic9x6,
+    }
+}
 
 /// A GUI a player has open: the abstract inventory the clicks are resolved against.
 pub struct Open {
     inv: SRInventory,
+    /// Opened by the proxy (`openGUI`): the actions of a click go back to the proxy.
+    proxy: bool,
 }
 
 pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
@@ -100,7 +111,23 @@ pub fn open_page(server: &Server, uuid: Uuid, page: i32, page_type: PageType) {
     with_marks(|m| {
         let n = m.gui_opens.entry(uuid).or_insert(0);
         *n = *n % 100 + 1;
-        m.guis.insert(uuid, Open { inv });
+        m.guis.insert(uuid, Open { inv, proxy: false });
+    });
+}
+
+/// `openGUI` from the proxy (plan 06 D2): the inventory the proxy built, shown as it is; its clicks
+/// are sent back as `guiActionList`.
+pub fn open_proxy_inventory(server: &Server, uuid: Uuid, inv: SRInventory) {
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
+        debug!("proxy GUI of {uuid} dropped: the player left");
+        return;
+    };
+    let gui = render(&inv);
+    player.open_gui(gui);
+    with_marks(|m| {
+        let n = m.gui_opens.entry(uuid).or_insert(0);
+        *n = *n % 100 + 1;
+        m.guis.insert(uuid, Open { inv, proxy: true });
     });
 }
 
@@ -216,7 +243,7 @@ fn make_item(item: &GuiItem) -> ItemStack {
 
 /// `BukkitGUI.createGUI`: the chest window of `inv`, locked against every item movement.
 fn render(inv: &SRInventory) -> Gui {
-    let gui = Gui::new(SCREEN, component(inv.title.as_str()));
+    let gui = Gui::new(screen_for(inv.rows), component(inv.title.as_str()));
     // Both flags are copied at open time: set them before `open_gui`.
     gui.set_allow_grab_items(false);
     gui.set_allow_put_items(false);
@@ -266,9 +293,9 @@ impl EventHandler<InventoryClickEvent> for Click {
 fn click(ev: &mut InventoryClickEventData) {
     let uuid = to_uuid(ev.player.get_id());
     // Cheap exit for everybody who has no skins GUI open.
-    let size = with_marks(|m| m.guis.get(&uuid).map(|o| o.inv.size()));
-    let Some(size) = size else { return };
-    if ev.window_type != Some(SCREEN) {
+    let open = with_marks(|m| m.guis.get(&uuid).map(|o| (o.inv.size(), o.inv.rows, o.proxy)));
+    let Some((size, rows, proxy)) = open else { return };
+    if ev.window_type != Some(screen_for(rows)) {
         return;
     }
     // `ignoreCancelled = true`: another plugin that cancelled first keeps the click.
@@ -291,7 +318,11 @@ fn click(ev: &mut InventoryClickEventData) {
     // `ActionDataCallback.handle`: the actions run afterwards (Java: on the async pool), the
     // window closes at once.
     if !action.payloads.is_empty() {
-        run_later(1, Later::GuiActions { uuid, payloads: action.payloads });
+        if proxy {
+            run_later(1, Later::ProxyGuiActions { uuid, payloads: action.payloads });
+        } else {
+            run_later(1, Later::GuiActions { uuid, payloads: action.payloads });
+        }
     }
     if action.close_inventory {
         close_gui(&ev.player, uuid);

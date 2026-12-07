@@ -1,0 +1,13 @@
+# pumpkin.selfRefresh=NOTICE: the player gets the notice and is never transferred.
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+wait 3s
+mark
+console skinsdebug setraw {bot} NOTICESKINVALUEAA
+expect_chat "Rejoin the server to see the change yourself." 10s
+wait 2s
+console skinsdebug info {bot}
+expect_log "transfersDone=0" 5s
+expect_log "selfRefresh=NOTICE" 5s
+expect_no_log "TRANSFER {bot} ->"
+expect_no_log "ERROR"

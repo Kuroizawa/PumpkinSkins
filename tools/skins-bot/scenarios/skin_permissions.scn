@@ -1,5 +1,6 @@
 # Plan 04: a non-operator is refused admin commands and commands on other players with the Cloud
 # text; after /op the same commands work.
+# config: pumpkin.selfRefresh=NOTICE
 wait 3s
 cmd sr reload
 expect_chat "I'm sorry, but you do not have permission to perform this command." 10s

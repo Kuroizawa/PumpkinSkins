@@ -1,0 +1,73 @@
+# Plan 06 D2: this server is a BACKEND behind a SkinsRestorer proxy (server.proxyMode.detection=ENABLED).
+# The bot plays the proxy: it sends the serverbound plugin messages of sr:messagechannel
+# (fixtures made by proxy/make_fixtures.py, an independent Java-format encoder) and reads the answers.
+# config: pumpkin.selfRefresh=NOTICE
+# config: server.proxyMode.detection=ENABLED
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+log_rewind
+# --- the verbatim start-up lines of spec05 §2.5
+expect_log "This plugin is running in PROXY mode!" 5s
+expect_log "You have to put the same config.yml on all servers and on the proxy." 5s
+expect_log "Proxy mode API is enabled (server.proxyMode.api), but database storage is not set up." 5s
+console op {bot}
+wait 1s
+# --- no /skin command on a backend in proxy mode; /sr status and /sr dump exist and say PROXY mode
+cmd skin set Whoever
+expect_no_chat "Your skin changed." 2s
+console sr status
+expect_log "Proxy Mode: true" 15s
+mark
+# --- skinUpdateV3 with an ack request: the skin is applied, the ack goes back to the proxy
+payload sr:messagechannel @proxy/v3_ack.hex
+expect_log "APPLY {bot}" 5s
+expect_log "The proxy is running a different version of SkinsRestorer (15.12.7) than this server (1.0.0)." 5s
+expect_payload sr:messagechannel 1.0.0 5s
+# --- without an ack nothing is sent back
+mark
+payload sr:messagechannel @proxy/v3_noack.hex
+expect_log "APPLY {bot}" 5s
+wait 1s
+expect_no_log "different version"
+# --- the old SkinUpdateV2: a warning once, then the apply
+mark
+payload sr:messagechannel @proxy/v2.hex
+expect_log "The proxy is running an outdated version of SkinsRestorer." 5s
+expect_log "APPLY {bot}" 5s
+mark
+payload sr:messagechannel @proxy/v2.hex
+expect_log "APPLY {bot}" 5s
+expect_no_log "outdated version"
+# --- giveSkull (sent right after an apply trip: retried until the player is back)
+payload sr:messagechannel @proxy/give_skull.hex
+expect_inv player_head 5s
+expect_inv "Proxy Skull" 2s
+# --- openGUI: the proxy's 3-row inventory; a click answers guiActionList, the close flag closes the window
+payload sr:messagechannel @proxy/open_gui.hex
+expect_window "Proxy Menu" 10s
+expect_window_slot 0 player_head 3s
+expect_window_slot 0 "Proxy Knight" 3s
+expect_window_slot 0 "from the proxy" 3s
+expect_window_slot 13 barrier 3s
+expect_window_slot 13 "Proxy Close" 3s
+expect_window_slot 5 empty 1s
+click_window 0
+expect_payload sr:messagechannel guiActionList 5s
+expect_payload sr:messagechannel setSkin 1s
+expect_window "Proxy Menu" 1s
+click_window 13
+expect_payload sr:messagechannel clearSkin 5s
+expect_no_window 3s
+# --- unknown ids and garbage: warnings, no crash
+mark
+payload sr:messagechannel @proxy/unknown.hex
+expect_log "Received unknown channel payload from proxy" 5s
+payload sr:messagechannel @proxy/garbage.hex
+expect_log "Could not decode a message of the proxy" 5s
+# --- other channels are not ours
+mark
+payload minecraft:brand 0776616e696c6c61
+wait 1s
+expect_no_log "proxy"
+expect_no_log "ERROR"

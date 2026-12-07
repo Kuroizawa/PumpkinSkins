@@ -1,6 +1,7 @@
 # Plan 05: nothing of the window can be taken, moved, swapped, dropped or dragged and nothing
 # can be put in; the window and the player's inventory stay intact. Modes: 1 shift, 2 hotbar
 # swap, 4 drop, 5 drag (button 0 starts, 1 adds a slot, 2 ends).
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 3s
 console give {bot} stone 5

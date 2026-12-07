@@ -48,6 +48,18 @@ pub enum Later {
     RetryRefresh { uuid: Uuid, tries: u8 },
     /// The actions of a GUI click (`GUIActionListener.handle`, run after the click event).
     GuiActions { uuid: Uuid, payloads: Vec<skins_core::gui::GuiActionPayload> },
+    /// The actions of a click in a GUI the proxy opened: sent back to the proxy.
+    ProxyGuiActions { uuid: Uuid, payloads: Vec<skins_core::gui::GuiActionPayload> },
+    /// `skinUpdateV2/V3` from the proxy: apply, then answer the ack.
+    ProxyApply { uuid: Uuid, property: skins_core::model::SkinProperty, ack: Option<skins_core::proxy::Ack> },
+    /// `giveSkull` from the proxy.
+    ProxyGiveSkull { uuid: Uuid, display_name: String, texture_hash: String, tries: u8 },
+    /// The scheduled update check (spec09 §1.8).
+    UpdateCheck,
+    /// The `OUTDATED` message for an admin who joined.
+    OutdatedNotice { uuid: Uuid },
+    /// `openGUI` from the proxy.
+    ProxyOpenGui { uuid: Uuid, inv: Box<skins_core::gui::SRInventory> },
 }
 
 /// Scheduler state (behind one mutex in the global state).
@@ -60,6 +72,8 @@ pub struct Sched {
     pub last_tick_us: u64,
     pub max_tick_us: u64,
     pub ticks_over_hard_cap: u64,
+    /// The slowest event handler of this plugin (login, join, leave, world change), microseconds.
+    pub max_handler_us: u64,
 }
 
 impl Sched {
@@ -71,6 +85,23 @@ impl Sched {
     #[must_use]
     pub fn pending_cooldowns(&self) -> usize {
         self.cooldowns.len()
+    }
+}
+
+/// Measures one event handler of this plugin (plan 06 C4): records its duration when dropped.
+pub struct HandlerTimer(Instant);
+
+impl HandlerTimer {
+    #[must_use]
+    pub fn start() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl Drop for HandlerTimer {
+    fn drop(&mut self) {
+        let us = u64::try_from(self.0.elapsed().as_micros()).unwrap_or(u64::MAX);
+        with_sched(|s| s.max_handler_us = s.max_handler_us.max(us));
     }
 }
 
@@ -156,7 +187,10 @@ fn on_tick(server: Server) {
 
 fn housekeeping(tick: u64) {
     // transfer marks
-    with_marks(|m| m.transfers.retain(|_, mark| !mark.expired(tick)));
+    with_marks(|m| {
+        m.transfers.retain(|_, mark| !mark.expired(tick));
+        m.transferred.retain(|_, until| *until > tick);
+    });
 
     // due cooldown deletions (bounded)
     let now = now_secs();

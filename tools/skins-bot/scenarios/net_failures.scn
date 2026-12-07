@@ -1,0 +1,282 @@
+# Plan 06 C3: the HTTP failure matrix against the LOCAL STUB. Every provider failure mode ends in a
+# defined answer for the player (never silence, never a trap), the right fallback is used, and the
+# job queue and the HTTP driver are empty afterwards.
+# config: pumpkin.selfRefresh=NOTICE
+# stub: on
+# allow-log: An unexpected error occurred while executing a command
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console op {bot}
+wait 1s
+# --- all services: 500
+mark
+stub_mark
+stub 500
+cmd skin set Mx1
+expect_chat "Error: Failed to get UUID for player: Mx1" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: 429
+mark
+stub_mark
+stub 429
+cmd skin set Mx2
+expect_chat "Error: Failed to get UUID for player: Mx2" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: 429nr
+mark
+stub_mark
+stub 429nr
+cmd skin set Mx3
+expect_chat "Error: Failed to get UUID for player: Mx3" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: 404
+mark
+stub_mark
+stub 404
+cmd skin set Mx4
+expect_chat "Error: Failed to get UUID for player: Mx4" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: 204
+mark
+stub_mark
+stub 204
+cmd skin set Mx5
+expect_chat "Error: Failed to get UUID for player: Mx5" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: empty
+mark
+stub_mark
+stub empty
+cmd skin set Mx6
+expect_chat "Error: Failed to get UUID for player: Mx6" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: truncated
+mark
+stub_mark
+stub truncated
+cmd skin set Mx7
+expect_chat "Error: Failed to get UUID for player: Mx7" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: wrongtype
+mark
+stub_mark
+stub wrongtype
+cmd skin set Mx8
+expect_chat "Error: Failed to get UUID for player: Mx8" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: garbage
+mark
+stub_mark
+stub garbage
+cmd skin set Mx9
+expect_chat "Error: Failed to get UUID for player: Mx9" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: redirect
+mark
+stub_mark
+stub redirect
+cmd skin set Mx10
+expect_chat "Error: Failed to get UUID for player: Mx10" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: big
+mark
+stub_mark
+stub big
+cmd skin set Mx11
+expect_chat "Error: Failed to get UUID for player: Mx11" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: drop
+mark
+stub_mark
+stub drop
+cmd skin set Mx12
+expect_chat "Error: Failed to get UUID for player: Mx12" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: slow (5 s timeouts, sequential fallbacks)
+mark
+stub_mark
+stub slow
+cmd skin set Mx13
+expect_chat "Error: Failed to get UUID for player: Mx13" 60s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all services: hang (5 s timeouts, sequential fallbacks)
+mark
+stub_mark
+stub hang
+cmd skin set Mx14
+expect_chat "Error: Failed to get UUID for player: Mx14" 60s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- Mojang bulk UUID down: legacy endpoint answers
+mark
+stub_mark
+stub api.minecraftservices.com 500
+cmd skin set Fb15
+expect_chat "Your skin changed." 15s
+expect_stub "POST /api.mojang.com/profiles/minecraft" 5s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- session server down: Eclipse profile fallback
+mark
+stub_mark
+stub sessionserver.mojang.com 500
+cmd skin set Fb16
+expect_chat "Your skin changed." 15s
+expect_stub "GET /eclipse.skinsrestorer.net/mojang/skin/" 5s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- all Mojang endpoints down: Eclipse UUID and profile
+mark
+stub_mark
+stub api.minecraftservices.com 500
+stub api.mojang.com 500
+stub sessionserver.mojang.com 500
+cmd skin set Fb17
+expect_chat "Your skin changed." 15s
+expect_stub "GET /eclipse.skinsrestorer.net/mojang/uuid/" 5s
+expect_stub "GET /eclipse.skinsrestorer.net/mojang/skin/" 5s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- Mojang and Eclipse down: error
+mark
+stub_mark
+stub api.minecraftservices.com 500
+stub api.mojang.com 500
+stub sessionserver.mojang.com 500
+stub eclipse.skinsrestorer.net 500
+cmd skin set Fb18
+expect_chat "Error: Failed to get UUID for player: Fb18" 20s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- unknown player: not premium
+mark
+stub_mark
+cmd skin set Nobody19
+expect_chat "No paid Minecraft account has this name." 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: 500
+mark
+stub_mark
+stub api.mineskin.org 500
+cmd skin url https://example.com/u20.png
+expect_chat "Invalid MineSkin JSON" 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: 429
+mark
+stub_mark
+stub api.mineskin.org 429
+cmd skin url https://example.com/u21.png
+expect_chat "Missing MineSkin errors: 429" 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: 429nr
+mark
+stub_mark
+stub api.mineskin.org 429nr
+cmd skin url https://example.com/u22.png
+expect_chat "Missing MineSkin errors: 429" 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: garbage
+mark
+stub_mark
+stub api.mineskin.org garbage
+cmd skin url https://example.com/u23.png
+expect_chat "Invalid MineSkin JSON" 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: 404
+mark
+stub_mark
+stub api.mineskin.org 404
+cmd skin url https://example.com/u24.png
+expect_chat "MineSkin error: 404" 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: empty
+mark
+stub_mark
+stub api.mineskin.org empty
+cmd skin url https://example.com/u25.png
+expect_chat "Empty MineSkin response: 200" 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: wrongtype
+mark
+stub_mark
+stub api.mineskin.org wrongtype
+cmd skin url https://example.com/u26.png
+expect_chat "Invalid MineSkin JSON" 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: truncated (three attempts)
+mark
+stub_mark
+stub api.mineskin.org truncated
+cmd skin url https://example.com/u27.png
+expect_chat "Error:" 20s
+expect_stub_count u27.png 3 5s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: drop (three attempts)
+mark
+stub_mark
+stub api.mineskin.org drop
+cmd skin url https://example.com/u28.png
+expect_chat "Error:" 20s
+expect_stub_count u28.png 3 5s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- MineSkin: ok after a failure
+mark
+stub_mark
+cmd skin url https://example.com/u29.png
+expect_chat "Your skin changed." 15s
+stub reset
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+expect_no_log "wasm backtrace"

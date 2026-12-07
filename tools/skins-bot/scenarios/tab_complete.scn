@@ -1,0 +1,30 @@
+# Plan 06 B: tab completion of /skin, /sr and /skull (spec06 §3.4, §5; suggestion positions).
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console op {bot}
+wait 1s
+tab_complete skin cl
+expect_suggestions clear !set
+tab_complete skin update<sp>
+expect_suggestions "update {bot}"
+tab_complete skin clear<sp>
+expect_suggestions "clear -all" "clear -random" "clear {bot}"
+tab_complete skin set Notch {bot}<sp>
+expect_suggestions "set Notch {bot} classic" "set Notch {bot} slim"
+tab_complete skin set<sp>
+expect_suggestions =none
+tab_complete skin help skin se
+expect_suggestions "help skin set <skinName>"
+tab_complete sr re
+expect_suggestions reload
+tab_complete sr<sp>
+expect_suggestions reload status drop info dump purgeolddata applyskin createcustom
+tab_complete skull<sp>
+expect_suggestions get random
+tab_complete skull get Notch<sp>
+expect_suggestions "get Notch {bot}"
+tab_complete skull ge
+expect_suggestions get !random !reload
+expect_no_log ERROR

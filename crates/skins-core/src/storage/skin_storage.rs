@@ -49,6 +49,8 @@ impl SkinStorage {
         if timestamp_secs == -1 || storage_cfg.disallow_auto_update_skin {
             return false;
         }
+        // `i64::from` is not const; i32 -> i64 widening is lossless.
+        #[allow(clippy::cast_lossless)]
         let ttl_secs = (storage_cfg.skin_expires_after as i64).saturating_mul(60);
         timestamp_secs.saturating_add(ttl_secs) <= now_secs
     }

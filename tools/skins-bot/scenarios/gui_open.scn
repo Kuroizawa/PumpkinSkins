@@ -1,5 +1,6 @@
 # Plan 05: /skins opens the SELECT page (spec08 §4): 6 rows, title "Select a Menu", exactly the
 # buttons in slots 20/22/24 and the barrier in 49, nothing else.
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 3s
 cmd skins

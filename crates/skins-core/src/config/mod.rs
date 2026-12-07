@@ -496,7 +496,7 @@ pub struct PumpkinConfig {
 impl Default for PumpkinConfig {
     fn default() -> Self {
         Self {
-            self_refresh: SelfRefresh::Notice,
+            self_refresh: SelfRefresh::Transfer,
             transfer_host: String::new(),
             transfer_port: 25565,
             limbo_world: "pumpkinskins_limbo".to_string(),
@@ -1250,7 +1250,7 @@ fn yaml_to_i32_trunc(val: &Yaml) -> Option<i32> {
         Yaml::Integer(i) => {
             // Java Number.intValue() truncates to i32; clamp to i32 range on 64-bit YAML ints
             // for capped properties, or check range for uncapped.
-            Some((*i).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+            Some(i32::try_from(*i).unwrap_or(if *i < 0 { i32::MIN } else { i32::MAX }))
         }
         Yaml::Real(s) => {
             let f: f64 = s.parse().ok()?;
@@ -1263,6 +1263,7 @@ fn yaml_to_i32_trunc(val: &Yaml) -> Option<i32> {
             } else if t > f64::from(i32::MAX) {
                 Some(i32::MAX)
             } else {
+                // `t` is finite, truncated and inside the i32 range (checked above).
                 #[allow(clippy::cast_possible_truncation)]
                 Some(t as i32)
             }
@@ -1308,6 +1309,7 @@ fn read_uncapped_int(
             {
                 let t = f.trunc();
                 if t >= f64::from(i32::MIN) && t <= f64::from(i32::MAX) {
+                    // `t` is finite, truncated and inside the i32 range (checked just above).
                     #[allow(clippy::cast_possible_truncation)]
                     return t as i32;
                 }
@@ -1402,6 +1404,27 @@ fn read_default_skins_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn self_refresh_defaults_to_transfer_and_keeps_a_user_value() {
+        assert_eq!(Config::default().pumpkin.self_refresh, SelfRefresh::Transfer);
+        let rendered = Config::default().render();
+        assert!(rendered.contains("selfRefresh: TRANSFER"));
+        // An existing file keeps its value (NOTICE) when it is parsed and migrated.
+        let notice = rendered.replace("selfRefresh: TRANSFER", "selfRefresh: NOTICE");
+        let (c, _) = Config::parse(&notice).expect("parse");
+        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Notice);
+        // A file without the key gets the default and the other user values survive.
+        let without: String = rendered
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("selfRefresh:"))
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+            .replace("transferPort: 25565", "transferPort: 25600");
+        let (c, _) = Config::parse(&without).expect("parse");
+        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Transfer);
+        assert_eq!(c.pumpkin.transfer_port, 25600);
+    }
 
     #[test]
     fn default_render_round_trips_cleanly() {
@@ -1552,11 +1575,11 @@ storage:
             .render()
             .replace("type: FILE", "type: mysql")
             .replace("detection: AUTO", "detection: disabled")
-            .replace("selfRefresh: NOTICE", "selfRefresh: transfer");
+            .replace("selfRefresh: TRANSFER", "selfRefresh: notice");
         let (c, r) = Config::parse(&y).expect("parse");
         assert_eq!(c.database.db_type, DatabaseType::Mysql);
         assert_eq!(c.server.proxy_mode.detection, ProxyMode::Disabled);
-        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Transfer);
+        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Notice);
         assert!(!r.needs_rewrite);
 
         let bad = Config::default()

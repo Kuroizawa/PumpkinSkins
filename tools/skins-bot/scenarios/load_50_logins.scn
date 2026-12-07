@@ -1,0 +1,70 @@
+# Plan 06 C4: 50 players with a stored skin log in within 10 seconds. Measured: every login succeeds,
+# every stored skin is applied at login, the slowest plugin tick stays under 50 ms (the server tick
+# budget), and the job queue and the HTTP driver end empty.
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+# file: players/e2a00a97-2702-3f4e-b5b7-c021fc31a908.player=swarm/Swarm000.player
+# file: players/0514fa34-d293-32b9-a6c2-405a94d9df2a.player=swarm/Swarm001.player
+# file: players/81533e10-c68b-3ad7-90a4-6751687f0449.player=swarm/Swarm002.player
+# file: players/69fb3a41-704d-318b-8d70-1c776870ab2a.player=swarm/Swarm003.player
+# file: players/d4ac1397-8804-3629-8ba9-a6d4dd47266a.player=swarm/Swarm004.player
+# file: players/d731c7ae-1b5d-34e3-8360-b2f8d63b5e53.player=swarm/Swarm005.player
+# file: players/b7a4a937-6f5a-3d73-bb62-60b4d58e07cd.player=swarm/Swarm006.player
+# file: players/922e80f0-e147-3255-ae1f-7154a910c24a.player=swarm/Swarm007.player
+# file: players/fd3acec5-bbaf-3af9-a3b0-8b777ce0c014.player=swarm/Swarm008.player
+# file: players/80edb90c-af1d-3945-bd07-c34af0cba561.player=swarm/Swarm009.player
+# file: players/0710e5f1-e85c-3a31-9b63-7e6662a7b0b4.player=swarm/Swarm010.player
+# file: players/ee4a162c-30eb-3d7f-acf0-e02418e9b7c3.player=swarm/Swarm011.player
+# file: players/95e0d463-4070-362b-8bce-d8c2917dd811.player=swarm/Swarm012.player
+# file: players/27b727fb-afe4-38c6-9765-fd1a15dcdaa5.player=swarm/Swarm013.player
+# file: players/f9e2b2c1-e918-342a-9b08-443f4e8d7227.player=swarm/Swarm014.player
+# file: players/2d43d0ed-5e1b-3d11-9e25-f3b379e70ffa.player=swarm/Swarm015.player
+# file: players/bd3ab557-a9c6-3481-81e1-29b2ca03de02.player=swarm/Swarm016.player
+# file: players/ab25fc9c-cbd7-3dc5-92b4-fa9e5d49e90c.player=swarm/Swarm017.player
+# file: players/88f38163-d80e-36ff-a91a-00718cdbe971.player=swarm/Swarm018.player
+# file: players/5a97c5ba-5dbf-3991-9cd8-71ef22b82c26.player=swarm/Swarm019.player
+# file: players/7e59fed0-44af-375c-8a35-256023e24879.player=swarm/Swarm020.player
+# file: players/08b9b519-9370-3315-8d67-f51fdcaa7bf4.player=swarm/Swarm021.player
+# file: players/4fd2c214-bb9f-36f6-80b3-bab0d2efb091.player=swarm/Swarm022.player
+# file: players/1ae8e51a-64c2-3867-91da-228c2a284c58.player=swarm/Swarm023.player
+# file: players/0193b9e8-75e8-30be-9fc9-6f431a916d63.player=swarm/Swarm024.player
+# file: players/74ceddc3-7e80-3ee7-9b83-ef45f0a448df.player=swarm/Swarm025.player
+# file: players/d114476c-0a80-3e7a-92d9-20a981846e4e.player=swarm/Swarm026.player
+# file: players/5ab66516-7628-358f-986d-21a1a6bb842c.player=swarm/Swarm027.player
+# file: players/06e31beb-74dc-334e-9e3e-a5e701a0d66b.player=swarm/Swarm028.player
+# file: players/dbab8779-d326-32e0-98ce-349cd13515d8.player=swarm/Swarm029.player
+# file: players/150f36bc-548f-3eaa-b3d0-eb73c1289bb6.player=swarm/Swarm030.player
+# file: players/5b9d80e9-5325-3a24-ae7a-6dca17f0a1be.player=swarm/Swarm031.player
+# file: players/32f1d976-80da-3776-b98e-5a037774d365.player=swarm/Swarm032.player
+# file: players/c73370a9-1fb6-3d60-9ea9-fa7ec6e8b655.player=swarm/Swarm033.player
+# file: players/2de8424c-4f84-341c-860a-47908079251d.player=swarm/Swarm034.player
+# file: players/64a083d6-e06a-3aa6-8ae6-cb4765d600a0.player=swarm/Swarm035.player
+# file: players/db232f08-d67f-32d4-92e1-cd9e5e2b07f6.player=swarm/Swarm036.player
+# file: players/f982e0cc-6202-3439-ab09-df48346abab0.player=swarm/Swarm037.player
+# file: players/1efed16c-807a-39c4-b12e-86ddcca691d9.player=swarm/Swarm038.player
+# file: players/30481d53-9ccc-301f-bddf-7941c24c044b.player=swarm/Swarm039.player
+# file: players/ea432259-836d-3377-840a-8edc19b76250.player=swarm/Swarm040.player
+# file: players/3fd17f2b-0cbe-3e1a-8c81-2d199cd72251.player=swarm/Swarm041.player
+# file: players/67283979-3fad-3b39-a949-a493a9d44703.player=swarm/Swarm042.player
+# file: players/d2dce148-c3f3-32b5-8d99-c71242a1ff1f.player=swarm/Swarm043.player
+# file: players/397b7a26-9285-33bc-838a-61f61a267581.player=swarm/Swarm044.player
+# file: players/c28dd64e-a527-3a2c-a537-f4fb7e422151.player=swarm/Swarm045.player
+# file: players/ad92010c-5a19-3df3-832c-b7e1996c1620.player=swarm/Swarm046.player
+# file: players/11b27b7f-8f6b-3689-9eae-76500b1401e9.player=swarm/Swarm047.player
+# file: players/1054c2d1-0468-37a3-9eb3-b7a950ee485c.player=swarm/Swarm048.player
+# file: players/40c8c7f8-a79f-3eb6-b916-c432df8dd54d.player=swarm/Swarm049.player
+# file: skins/swarmskin.customskin=swarm/swarmskin.customskin
+wait 3s
+mark
+swarm 50 10 15 Swarm
+expect_swarm 50 90s
+console skinsdebug jobs
+expect_log_count "LOGIN-APPLY Swarm" 50 10s
+expect_log "JOBS jobs=0 http=0" 5s
+# measured by the plugin itself: its slowest repeating-task tick, its slowest event handler (login, join,
+# leave, world change), and the number of ticks over its own 3 ms cap; all far below the 50 ms server tick
+expect_log_max "maxTickUs=" 50000 1s
+expect_log_max "maxHandlerUs=" 50000 1s
+expect_log "overHardCap=0" 1s
+expect_no_log "ERROR"

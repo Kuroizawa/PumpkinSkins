@@ -80,6 +80,41 @@ fn with_client<R>(f: impl FnOnce(&mut HttpClient) -> R) -> R {
     CLIENT.with(|c| f(&mut c.borrow_mut()))
 }
 
+thread_local! {
+    /// Test-only loopback host map (see `load_hostmap`): `(host, port)`.
+    static HOSTMAP: RefCell<Vec<(String, u16)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Name of the fixture file that switches the host map on. It only ever exists in test data
+/// folders (the bot harness copies it there); a production data folder never has it.
+pub const HOSTMAP_FILE: &str = "DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt";
+
+/// Parse the host map file: one `host=port` per line, `#` comments. Only loopback is ever
+/// contacted: a mapped host is sent as plain HTTP to `127.0.0.1:<port>` with the path
+/// `/<host>/<original path>`, so a local stub can tell the providers apart.
+#[must_use]
+pub fn parse_hostmap(text: &str) -> Vec<(String, u16)> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            if l.is_empty() || l.starts_with('#') {
+                return None;
+            }
+            let (host, port) = l.split_once('=')?;
+            Some((host.trim().to_ascii_lowercase(), port.trim().parse::<u16>().ok()?))
+        })
+        .collect()
+}
+
+/// Install the host map. An empty list turns the feature off (the default).
+pub fn set_hostmap(map: Vec<(String, u16)>) {
+    HOSTMAP.with(|h| *h.borrow_mut() = map);
+}
+
+fn mapped_port(host: &str) -> Option<u16> {
+    HOSTMAP.with(|h| h.borrow().iter().find(|(n, _)| n.eq_ignore_ascii_case(host)).map(|(_, p)| *p))
+}
+
 /// Number of requests in flight.
 #[must_use]
 pub fn active_count() -> usize {
@@ -126,11 +161,16 @@ impl HttpClient {
             return Err("only https is supported".to_string());
         }
         let host = url.host_str().ok_or_else(|| "URL has no host".to_string())?;
-        let authority = match url.port() {
-            Some(p) => format!("{host}:{p}"),
-            None => host.to_string(),
+        let mapped = mapped_port(host);
+        let authority = match (mapped, url.port()) {
+            (Some(port), _) => format!("127.0.0.1:{port}"),
+            (None, Some(p)) => format!("{host}:{p}"),
+            (None, None) => host.to_string(),
         };
-        let mut path = url.path().to_string();
+        let mut path = match mapped {
+            Some(_) => format!("/{host}{}", url.path()),
+            None => url.path().to_string(),
+        };
         if let Some(q) = url.query() {
             path.push('?');
             path.push_str(q);
@@ -147,7 +187,7 @@ impl HttpClient {
             .set_method(&map_method(req.method))
             .map_err(|()| "cannot set method".to_string())?;
         request
-            .set_scheme(Some(&Scheme::Https))
+            .set_scheme(Some(if mapped.is_some() { &Scheme::Http } else { &Scheme::Https }))
             .map_err(|()| "cannot set scheme".to_string())?;
         request
             .set_authority(Some(&authority))
@@ -214,6 +254,10 @@ impl HttpClient {
     }
 }
 
+/// Advance one request. EVERY path hands the phase back to `active.phase` before it returns, so
+/// the resources are always dropped by the field order of [`Phase`] (child before parent). Letting
+/// the destructured locals drop instead would release them in reverse order and trap the guest
+/// with "resource has children" (found by the HTTP failure matrix, plan 06 C3).
 fn advance(active: &mut Active) -> Poll {
     if Instant::now() >= active.deadline {
         return Poll::Done(Err("request timed out".to_string()));
@@ -229,14 +273,21 @@ fn advance(active: &mut Active) -> Poll {
             buf: Vec::new(),
         },
     );
+    let (next, poll) = step(phase);
+    active.phase = next;
+    poll
+}
+
+fn step(phase: Phase) -> (Phase, Poll) {
     match phase {
         Phase::Sending {
-            mut stream,
+            stream,
             mut body,
             data,
             mut offset,
             future,
         } => {
+            let mut failure: Option<String> = None;
             if let Some(out) = stream.as_ref() {
                 loop {
                     let remaining = data.len().saturating_sub(offset);
@@ -245,49 +296,57 @@ fn advance(active: &mut Active) -> Poll {
                     }
                     let permitted = match out.check_write() {
                         Ok(n) => usize::try_from(n).unwrap_or(usize::MAX),
-                        Err(e) => return Poll::Done(Err(format!("request body write failed: {e:?}"))),
+                        Err(e) => {
+                            failure = Some(format!("request body write failed: {e:?}"));
+                            break;
+                        }
                     };
                     if permitted == 0 {
                         break;
                     }
                     let take = remaining.min(permitted).min(64 * 1024);
                     let Some(chunk) = data.get(offset..offset.saturating_add(take)) else {
-                        return Poll::Done(Err("request body slice out of range".to_string()));
+                        failure = Some("request body slice out of range".to_string());
+                        break;
                     };
                     if let Err(e) = out.write(chunk) {
-                        return Poll::Done(Err(format!("request body write failed: {e:?}")));
+                        failure = Some(format!("request body write failed: {e:?}"));
+                        break;
                     }
                     offset = offset.saturating_add(take);
                 }
             }
+            if let Some(msg) = failure {
+                return (Phase::Sending { stream, body, data, offset, future }, Poll::Done(Err(msg)));
+            }
             if offset >= data.len() {
                 // Child stream first, then finish the body.
+                let mut stream = stream;
                 drop(stream.take());
                 if let Some(b) = body.take()
                     && let Err(e) = OutgoingBody::finish(b, None)
                 {
-                    return Poll::Done(Err(format!("request body finish failed: {e:?}")));
+                    return (
+                        Phase::Sending { stream: None, body: None, data, offset, future },
+                        Poll::Done(Err(format!("request body finish failed: {e:?}"))),
+                    );
                 }
                 let pollable = future.subscribe();
-                active.phase = Phase::Waiting { pollable, future };
+                (Phase::Waiting { pollable, future }, Poll::Pending)
             } else {
-                active.phase = Phase::Sending {
-                    stream,
-                    body,
-                    data,
-                    offset,
-                    future,
-                };
+                (Phase::Sending { stream, body, data, offset, future }, Poll::Pending)
             }
-            Poll::Pending
         }
         Phase::Waiting { pollable, future } => match if pollable.ready() { future.get() } else { None } {
-            None => {
-                active.phase = Phase::Waiting { pollable, future };
-                Poll::Pending
-            }
-            Some(Err(())) => Poll::Done(Err("response future already consumed".to_string())),
-            Some(Ok(Err(code))) => Poll::Done(Err(format!("transport error: {code:?}"))),
+            None => (Phase::Waiting { pollable, future }, Poll::Pending),
+            Some(Err(())) => (
+                Phase::Waiting { pollable, future },
+                Poll::Done(Err("response future already consumed".to_string())),
+            ),
+            Some(Ok(Err(code))) => (
+                Phase::Waiting { pollable, future },
+                Poll::Done(Err(format!("transport error: {code:?}"))),
+            ),
             Some(Ok(Ok(response))) => {
                 let status = response.status();
                 let headers = response
@@ -297,22 +356,31 @@ fn advance(active: &mut Active) -> Poll {
                     .map(|(k, v)| (k, String::from_utf8_lossy(&v).into_owned()))
                     .collect();
                 let Ok(body) = response.consume() else {
-                    return Poll::Done(Err("cannot consume response body".to_string()));
+                    return (
+                        Phase::Reading { stream: None, body: None, response: Some(response), status, headers, buf: Vec::new() },
+                        Poll::Done(Err("cannot consume response body".to_string())),
+                    );
                 };
                 let Ok(stream) = body.stream() else {
-                    return Poll::Done(Err("cannot open response stream".to_string()));
+                    return (
+                        Phase::Reading { stream: None, body: Some(body), response: Some(response), status, headers, buf: Vec::new() },
+                        Poll::Done(Err("cannot open response stream".to_string())),
+                    );
                 };
+                // The pollable is a child of the future: drop it first.
                 drop(pollable);
                 drop(future);
-                active.phase = Phase::Reading {
-                    stream: Some(stream),
-                    body: Some(body),
-                    response: Some(response),
-                    status,
-                    headers,
-                    buf: Vec::new(),
-                };
-                Poll::Pending
+                (
+                    Phase::Reading {
+                        stream: Some(stream),
+                        body: Some(body),
+                        response: Some(response),
+                        status,
+                        headers,
+                        buf: Vec::new(),
+                    },
+                    Poll::Pending,
+                )
             }
         },
         Phase::Reading {
@@ -325,6 +393,7 @@ fn advance(active: &mut Active) -> Poll {
         } => {
             let mut read_now = 0usize;
             let mut closed = false;
+            let mut failure: Option<String> = None;
             if let Some(input) = stream.as_ref() {
                 loop {
                     if read_now >= READ_PER_POLL {
@@ -337,7 +406,8 @@ fn advance(active: &mut Active) -> Poll {
                             }
                             read_now = read_now.saturating_add(bytes.len());
                             if buf.len().saturating_add(bytes.len()) > MAX_RESPONSE_BYTES {
-                                return Poll::Done(Err("response too large".to_string()));
+                                failure = Some("response too large".to_string());
+                                break;
                             }
                             buf.extend_from_slice(&bytes);
                         }
@@ -346,13 +416,17 @@ fn advance(active: &mut Active) -> Poll {
                             break;
                         }
                         Err(StreamError::LastOperationFailed(e)) => {
-                            return Poll::Done(Err(format!(
-                                "response read failed: {}",
-                                e.to_debug_string()
-                            )));
+                            failure = Some(format!("response read failed: {}", e.to_debug_string()));
+                            break;
                         }
                     }
                 }
+            }
+            if let Some(msg) = failure {
+                return (
+                    Phase::Reading { stream, body, response, status, headers, buf: Vec::new() },
+                    Poll::Done(Err(msg)),
+                );
             }
             if closed {
                 drop(stream.take());
@@ -361,17 +435,12 @@ fn advance(active: &mut Active) -> Poll {
                 }
                 drop(response.take());
                 let text = String::from_utf8_lossy(&buf).into_owned();
-                return Poll::Done(Ok(HttpResponse::new(status, text, headers)));
+                return (
+                    Phase::Reading { stream: None, body: None, response: None, status, headers: Vec::new(), buf: Vec::new() },
+                    Poll::Done(Ok(HttpResponse::new(status, text, headers))),
+                );
             }
-            active.phase = Phase::Reading {
-                stream,
-                body,
-                response,
-                status,
-                headers,
-                buf,
-            };
-            Poll::Pending
+            (Phase::Reading { stream, body, response, status, headers, buf }, Poll::Pending)
         }
     }
 }

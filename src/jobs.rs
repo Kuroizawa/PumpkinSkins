@@ -49,6 +49,8 @@ pub enum Kind {
     Selftest { name: &'static str },
     /// The recommendations feed (plan 05 A5): lives as long as the plugin.
     Recommendations,
+    /// The update check (spec09 §1.8).
+    UpdateCheck { cause: skins_core::update::UpdateCause },
 }
 
 /// State of a purge sweep.

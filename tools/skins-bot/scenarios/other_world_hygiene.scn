@@ -1,6 +1,7 @@
 # Feasibility experiment 4 (tab hygiene): during a round trip the target is in the limbo world,
 # a viewer who stays in the overworld must receive a player-info REMOVE for it, and afterwards a
 # fresh ADD. Companion: other_world_hygiene.bot2.
+# config: pumpkin.selfRefresh=NOTICE
 wait 4s
 console tellraw @a "SYNC_A_READY"
 expect_chat "SYNC_B_READY" 30s

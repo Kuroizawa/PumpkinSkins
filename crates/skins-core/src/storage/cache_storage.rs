@@ -32,6 +32,8 @@ impl CacheStorage {
         uuid_expires_after: i32,
         now_secs: i64,
     ) -> bool {
+        // `i64::from` is not const; i32 -> i64 widening is lossless.
+        #[allow(clippy::cast_lossless)]
         let expires_after = uuid_expires_after as i64;
         expires_after <= 0 || now_secs.saturating_sub(timestamp_secs) <= expires_after
     }

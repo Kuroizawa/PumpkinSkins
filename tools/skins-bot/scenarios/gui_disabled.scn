@@ -1,6 +1,7 @@
 # Plan 05: commands.disableGUICommand=true: /skins does not exist (no window); /skin menu runs
 # `skins` through the command layer, which is not registered: the NoSuchCommandException is lost
 # and the player sees NOTHING (spec06 §4.16, spec08 §1). /sr still works.
+# config: pumpkin.selfRefresh=NOTICE
 # config: commands.disableGUICommand=true
 # config: api.fetchRecommendedSkins=false
 # config: login.offlineModeWarning.enabled=false

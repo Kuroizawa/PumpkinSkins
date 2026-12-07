@@ -116,6 +116,34 @@ pub enum MaterialType {
 }
 
 impl MaterialType {
+    /// Wire id (lower case enum name, spec05 §4.6).
+    #[must_use]
+    pub const fn wire_id(self) -> &'static str {
+        match self {
+            Self::Dirt => "dirt",
+            Self::Skull => "skull",
+            Self::Arrow => "arrow",
+            Self::Barrier => "barrier",
+            Self::Bookshelf => "bookshelf",
+            Self::EnderEye => "ender_eye",
+            Self::EnchantingTable => "enchanting_table",
+        }
+    }
+
+    /// An unknown wire id decodes to `DIRT` (`SRInventory.MaterialType`, spec05 §4.6).
+    #[must_use]
+    pub fn from_wire_id(id: &str) -> Self {
+        match id {
+            "skull" => Self::Skull,
+            "arrow" => Self::Arrow,
+            "barrier" => Self::Barrier,
+            "bookshelf" => Self::Bookshelf,
+            "ender_eye" => Self::EnderEye,
+            "enchanting_table" => Self::EnchantingTable,
+            _ => Self::Dirt,
+        }
+    }
+
     /// The Minecraft item key (`BukkitGUI.createItem` mapping, spec08 §5.2).
     #[must_use]
     pub const fn item_key(self) -> &'static str {

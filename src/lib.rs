@@ -20,9 +20,11 @@ mod ipc;
 mod jobs;
 mod listener;
 mod msg;
+mod proxy;
 mod selftest;
 mod state;
 mod text;
+mod update;
 mod tick;
 mod util;
 mod worlds;
@@ -62,8 +64,11 @@ impl Plugin for PumpkinSkins {
         // stage logs its error and leaves the plugin half-initialised (spec05 fact 14).
         boot::boot(&context.get_data_folder());
 
+        // Proxy backend mode (spec05 §2.5) is decided before commands and login handlers exist.
+        proxy::init(&context);
         let server = context.get_server();
         boot::start_recommendations(&server);
+        update::init(&server);
         let limbo = state::with_core(|c| c.cfg.pumpkin.limbo_world.clone());
         if let Some(name) = limbo {
             worlds::init(&server, &name);

@@ -1,6 +1,7 @@
 # Plan 06 D1: the plugin API over IPC, driven by the example consumer plugin (examples/skins-api-consumer).
 # OFFLINE. Storage operations, apply by identifier, the apply event (pass, cancel, replace) and
 # malformed requests.
+# config: pumpkin.selfRefresh=NOTICE
 # plugins: examples/skins-api-consumer/target/wasm32-wasip2/release/skins_api_consumer.wasm
 wait 3s
 console "skinsapi send {\"op\":\"version\"}"

@@ -26,8 +26,11 @@ use crate::util::{to_uuid, value_hash};
 
 /// Register every handler. Blocking handlers are the ones that change the event.
 pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
-    context.register_event_handler(PreLogin, EventPriority::Normal, false)?;
-    context.register_event_handler(Login, EventPriority::Normal, false)?;
+    // A backend in proxy mode registers no login listener (`SRServerPlugin.startupPlatform`, spec05 §2.5).
+    if !crate::state::is_proxy_mode() {
+        context.register_event_handler(PreLogin, EventPriority::Normal, false)?;
+        context.register_event_handler(Login, EventPriority::Normal, false)?;
+    }
     context.register_event_handler(Join, EventPriority::Normal, true)?;
     context.register_event_handler(Leave, EventPriority::Normal, true)?;
     context.register_event_handler(ChangedWorld, EventPriority::Normal, false)?;
@@ -97,6 +100,7 @@ fn start_resolution(server: &Server, name: &str, uuid: Uuid, is_bedrock: bool) {
 struct PreLogin;
 impl EventHandler<AsyncPlayerPreLoginEvent> for PreLogin {
     fn handle(&self, server: Server, event: AsyncPlayerPreLoginEventData) -> AsyncPlayerPreLoginEventData {
+        let _timer = crate::tick::HandlerTimer::start();
         match Uuid::parse_str(&event.player_uuid) {
             Ok(uuid) => {
                 if login_gate(&server, uuid, event.cancelled) {
@@ -112,6 +116,7 @@ impl EventHandler<AsyncPlayerPreLoginEvent> for PreLogin {
 struct Login;
 impl EventHandler<PlayerLoginEvent> for Login {
     fn handle(&self, server: Server, event: PlayerLoginEventData) -> PlayerLoginEventData {
+        let _timer = crate::tick::HandlerTimer::start();
         let uuid = to_uuid(event.player.get_id());
         let name = event.player.get_name();
         let is_bedrock = event.player.as_java().is_none();
@@ -171,6 +176,7 @@ impl EventHandler<PlayerLoginEvent> for Login {
 struct Join;
 impl EventHandler<PlayerJoinEvent> for Join {
     fn handle(&self, _server: Server, mut event: PlayerJoinEventData) -> PlayerJoinEventData {
+        let _timer = crate::tick::HandlerTimer::start();
         let uuid = to_uuid(event.player.get_id());
         let hide = with_marks(|m| match m.transfers.get(&uuid) {
             Some(mark) if mark.left => {
@@ -185,6 +191,9 @@ impl EventHandler<PlayerJoinEvent> for Join {
         }
         // `AdminInfoListenerAdapter.handleConnect` -> `OfflineModeWarningService.handleConnect`
         // (spec09 §2.6, §1.11); the Java code runs it asynchronously, so it is delayed a tick.
+        if crate::update::is_outdated() {
+            run_later(1, Later::OutdatedNotice { uuid });
+        }
         if with_marks(|m| m.pending_warnings.contains(&uuid)) {
             run_later(1, Later::OfflineWarning { uuid });
         }
@@ -200,6 +209,7 @@ impl EventHandler<PlayerJoinEvent> for Join {
 struct Leave;
 impl EventHandler<PlayerLeaveEvent> for Leave {
     fn handle(&self, _server: Server, mut event: PlayerLeaveEventData) -> PlayerLeaveEventData {
+        let _timer = crate::tick::HandlerTimer::start();
         let uuid = to_uuid(event.player.get_id());
         crate::gui::forget(uuid);
         let hide = with_marks(|m| {
@@ -228,6 +238,7 @@ impl EventHandler<PlayerLeaveEvent> for Leave {
 struct ChangedWorld;
 impl EventHandler<PlayerChangedWorldEvent> for ChangedWorld {
     fn handle(&self, server: Server, event: PlayerChangedWorldEventData) -> PlayerChangedWorldEventData {
+        let _timer = crate::tick::HandlerTimer::start();
         apply::on_changed_world(&server, &event.player, &event.to_world);
         event
     }

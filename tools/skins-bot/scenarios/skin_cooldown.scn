@@ -1,5 +1,6 @@
 # Plan 04: the second change inside the cooldown is refused with the Java text; an operator
 # (bypasscooldown) is not.
+# config: pumpkin.selfRefresh=NOTICE
 wait 3s
 console skinsdebug setraw {bot} COOLDOWNVALUEAAAA
 expect_log "raw skin raw_skinsbot" 10s

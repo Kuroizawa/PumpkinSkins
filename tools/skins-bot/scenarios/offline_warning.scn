@@ -1,4 +1,5 @@
 # Plan 06 A1: the offline-mode warning is shown once to an op on join (OfflineModeWarningService).
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 2s
 expect_chat "Some third-party launchers override SkinsRestorer skins" 10s

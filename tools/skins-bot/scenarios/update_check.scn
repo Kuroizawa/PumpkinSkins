@@ -1,0 +1,18 @@
+# Update check against the LOCAL STUB (spec09 §1.8): the start-up check finds a newer release,
+# prints the banner once, flags the plugin outdated, and an admin who joins is told (OUTDATED).
+# stub: on
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+log_rewind
+expect_stub "GET /api.github.com/repos/SkinsRestorer/SkinsRestorer/releases/latest" 5s
+expect_log "A new version (15.99.0) is available!" 5s
+expect_log "https://modrinth.com/plugin/skinsrestorer/version/15.99.0" 5s
+# the bot is not an admin yet: no message at join
+expect_no_chat "outdated version of SkinsRestorer"
+console op {bot}
+wait 1s
+reconnect 1s
+expect_chat "uses an outdated version of SkinsRestorer" 10s
+expect_no_log "ERROR"

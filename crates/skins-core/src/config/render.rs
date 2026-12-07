@@ -1212,19 +1212,24 @@ impl Config {
         push_comment(
             &mut out,
             4,
-            "NOTICE tells the player to reconnect; TRANSFER reconnects them automatically via the transfer packet.",
+            "TRANSFER (default) reconnects the player automatically with the transfer packet (needs accepts_transfers = true in pumpkin.toml).",
+        );
+        push_comment(
+            &mut out,
+            4,
+            "NOTICE only tells the player to reconnect. Without a usable host (see transferHost) TRANSFER falls back to NOTICE.",
         );
         push_str_kv(&mut out, 4, "selfRefresh", self.pumpkin.self_refresh.as_str());
         push_comment(
             &mut out,
             4,
-            "Host used for TRANSFER self-refresh. Leave empty to use the address the player connected with.",
+            "Host used for TRANSFER self-refresh. Leave empty to use the address the player connected with (the handshake address).",
         );
         push_str_kv(&mut out, 4, "transferHost", &self.pumpkin.transfer_host);
         push_comment(
             &mut out,
             4,
-            "Port used for TRANSFER self-refresh (1..65535).",
+            "Port used for TRANSFER self-refresh (1..65535). The server does not tell plugins the port the player connected to, so set it when the server does not listen on 25565.",
         );
         push_int_kv(&mut out, 4, "transferPort", self.pumpkin.transfer_port);
         push_comment(

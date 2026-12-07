@@ -1,0 +1,9 @@
+# advanced.noConnections: the update checker prints the "network disabled" banner and sends nothing.
+# config: advanced.noConnections=true
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+wait 3s
+log_rewind
+expect_log "Network connections are disabled in the SkinsRestorer config (advanced.noConnections), we will not check for updates." 5s
+expect_no_log "A new version"
+expect_no_log "Failed to get release info"

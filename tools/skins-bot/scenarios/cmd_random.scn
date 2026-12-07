@@ -1,0 +1,19 @@
+# Plan 06 B: /skin random and /skull random pick a recommended skin (seeded from recommendations.json,
+# no fetch) and /skull random other. The bot is an op.
+# config: pumpkin.selfRefresh=NOTICE
+# config: advanced.noConnections=true
+# config: login.offlineModeWarning.enabled=false
+# file: recommendations.json=gui_recs_30.json
+wait 3s
+console op {bot}
+wait 1s
+cmd skull random
+expect_chat "You received a skull." 10s
+expect_inv player_head 5s
+cmd skin random
+expect_chat "Your skin changed." 10s
+expect_log "APPLY {bot}" 5s
+cmd skull random {bot}
+expect_chat "You received a skull." 10s
+expect_no_log "No random skins available"
+expect_no_log "ERROR"

@@ -1,0 +1,22 @@
+# Plan 06 D2: a standalone server (the default, AUTO without a marker file) ignores the proxy channel:
+# no banner, /skin exists, the messages of the channel change nothing, /sr status says Proxy Mode: false.
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+log_rewind
+expect_no_log "running in PROXY mode"
+console op {bot}
+wait 1s
+console sr status
+expect_log "Proxy Mode: false" 15s
+mark
+payload sr:messagechannel @proxy/v3_ack.hex
+wait 2s
+expect_no_log "APPLY {bot}"
+expect_no_payload sr:messagechannel ack 1s
+console skinsdebug setraw {bot} STANDALONEVALUEAAA
+expect_log "raw skin raw_skinsbot" 10s
+cmd skin set raw_skinsbot
+expect_chat "Your skin changed." 10s
+expect_no_log "ERROR"

@@ -1,0 +1,18 @@
+# TRANSFER without a usable host (the handshake address of the bot is not a host name and
+# pumpkin.transferHost is empty): the player gets the NOTICE refresh and the log carries ONE warning
+# that names the config keys, however many applies follow.
+# address: not a host
+# config: api.fetchRecommendedSkins=false
+wait 3s
+mark
+console skinsdebug setraw {bot} NOHOSTSKINVALUEAA
+expect_chat "Rejoin the server to see the change yourself." 10s
+expect_log "No host to transfer players to for the skin refresh" 5s
+expect_log "pumpkin.transferHost" 5s
+mark
+console skinsdebug setraw {bot} NOHOSTSKINVALUEBB
+expect_chat "Rejoin the server to see the change yourself." 10s
+expect_no_log "No host to transfer players to"
+expect_no_log "TRANSFER {bot} ->"
+console skinsdebug info {bot}
+expect_log "transfersDone=0" 5s

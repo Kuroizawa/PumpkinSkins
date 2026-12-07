@@ -1,0 +1,20 @@
+# Phase 2 of reload_restart: the server was stopped cleanly and started again on the same data folder.
+# Not-live keys now apply, stored data survived.
+wait 3s
+log_rewind
+# the stored skin is applied at login (player file + custom skin file survived)
+expect_log "LOGIN-APPLY {bot}" 10s
+# api.fetchRecommendedSkins=true takes effect at the start: the plugin fetched the list from the stub
+expect_stub "GET /cool-skins.skinsrestorer.net/list.json" 20s
+# commands.disableSkinCommand=true takes effect at the start: /skin is not registered
+cmd skin set raw_skinsbot
+expect_no_chat "Your skin changed." 3s
+expect_no_chat "You can change your skin again" 1s
+console skinsdebug info {bot}
+expect_log "stored[" 5s
+# history, favourites and the 300 s cooldown survived the restart (and were not rewritten away by the start-up sweep)
+expect_file_contains players/e8d7f74d-3c11-3de9-9d40-814fb0900097.player favourites 3s
+expect_file_contains players/e8d7f74d-3c11-3de9-9d40-814fb0900097.player history 3s
+expect_file_contains cooldowns/e8d7f74d-3c11-3de9-9d40-814fb0900097_skin.cooldown duration 3s
+expect_file skins/raw_skinsbot.customskin 3s
+expect_no_log "ERROR"

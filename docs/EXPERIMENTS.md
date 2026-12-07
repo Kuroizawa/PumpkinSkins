@@ -15,16 +15,19 @@ Run on the Pumpkin nightly in `run/`, with the headless bot (`scripts/bot-test.s
 
 Selftest: `SELFTEST DONE ok=12 fail=0 skip=0`. Tick cost of the plugin: max 5 us in the smoke run.
 
-## Recommended default for `pumpkin.selfRefresh`
+## Default for `pumpkin.selfRefresh`
 
-**`NOTICE`** (keep the current default). TRANSFER works end to end and hides the messages, but it
-needs `accepts_transfers = true` on the server, a correct host/port, and reconnects every player on
-each change (online mode and proxies untested). NOTICE has no such preconditions and cannot kick
-anyone. Switch to TRANSFER after the manual checks below pass on a real client.
+**`TRANSFER`** (owner decision). It works end to end and hides the leave/join messages. Preconditions:
+`accepts_transfers = true` (the Pumpkin default), a reachable host and port. The host is the address
+the client connected with, or `pumpkin.transferHost`; the port is `pumpkin.transferPort` (the server
+does not tell plugins the handshake port). Without a usable host a player gets the `NOTICE` refresh
+and the log carries one warning. A player is not transferred twice within 60 s. Set `NOTICE` for
+proxies or any setup where a transfer cannot work.
 
 ## Manual checklist for the owner (real Minecraft client)
 - [ ] After login with a stored skin: F5 shows the stored skin on yourself.
 - [ ] NOTICE: after `skinsdebug set`, others see the new skin at once; yourself still the old one until you reconnect, and the notice message appears.
+- [ ] Default config (no `pumpkin:` keys, connected by host name and the server on 25565, or `pumpkin.transferPort` set): a skin change transfers once.
 - [ ] TRANSFER: reconnects once, no flicker loop, no "duplicate login", new skin on yourself, no join/leave line in chat.
 - [ ] Unsigned value: others see it, or the default skin (note which).
 - [ ] Round trip: no visible glitch, XP bar and effect icons intact, riding player is handled.

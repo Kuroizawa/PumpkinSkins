@@ -4,6 +4,7 @@
 # recommendations (index 2, evaluated with currentIndex 0: 0 + 30 <= 36) are skipped: only
 # a036..a049 and raw_skinsbot (the raw skin of setraw is a custom skin too) show, slots 15.. stay empty and there is NO Next arrow. A fixed pager would show
 # recommendations in slots 14..35 and a Next arrow.
+# config: pumpkin.selfRefresh=NOTICE
 # config: advanced.noConnections=true
 # file: recommendations.json=gui_recs_30.json
 wait 3s

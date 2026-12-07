@@ -1,5 +1,6 @@
 # Plan 05: Shift + left click toggles a favourite without a message and re-renders the same page
 # (lore and glow update); the favourites page lists it; removing it empties the page again.
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 3s
 console op {bot}

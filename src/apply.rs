@@ -6,6 +6,7 @@
 //! - for the player themself either a transfer (reconnect) or a notice, per
 //!   `pumpkin.selfRefresh` (feasibility §3.2).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use pumpkin_plugin_api::java_packets::{CRemovePlayerInfo, CSetExperience, ClientboundPacket};
@@ -203,10 +204,17 @@ pub fn refresh(server: &Server, uuid: Uuid) {
     let mode = with_core(|c| c.cfg.pumpkin.self_refresh).unwrap_or(SelfRefresh::Notice);
     drop(player);
     match mode {
-        SelfRefresh::Transfer => transfer(server, uuid),
+        SelfRefresh::Transfer => {
+            if !transfer(server, uuid) {
+                start_trip(server, uuid, true);
+            }
+        }
         SelfRefresh::Notice => start_trip(server, uuid, true),
     }
 }
+
+/// Warned once per run that no transfer host can be determined.
+static WARNED_NO_HOST: AtomicBool = AtomicBool::new(false);
 
 fn category(name: &str) -> SoundCategory {
     match name.to_ascii_uppercase().as_str() {
@@ -249,32 +257,50 @@ pub fn play_sound(player: &Player) {
 // ---------------------------------------------------------------------------------------------
 
 /// `pumpkin.selfRefresh = TRANSFER`: reconnect the player (feasibility §3.2).
-pub fn transfer(server: &Server, uuid: Uuid) {
+///
+/// The host is `pumpkin.transferHost`, else the address the client connected with
+/// (`JavaPlayer.get-server-address`, the handshake address); the port is `pumpkin.transferPort`
+/// because the handshake port is not exposed to plugins. Returns `false` when the player is not
+/// transferred (no usable host, a transfer was done lately, a Bedrock player): the caller then
+/// uses the NOTICE refresh.
+pub fn transfer(server: &Server, uuid: Uuid) -> bool {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
-        return;
+        return true; // gone: nothing to refresh
     };
     let Some(java) = player.as_java() else {
-        return;
+        return true; // Bedrock players are never transferred (feasibility §4.5)
     };
+    let tick = now_tick();
+    // Loop guard: a player transferred lately (the join after it applies the stored skin).
+    if with_marks(|m| m.transferred.get(&uuid).is_some_and(|until| *until > tick)) {
+        debug!("{} was transferred lately: notice instead of another transfer", player.get_name());
+        return false;
+    }
     let Some((host_cfg, port)) = with_core(|c| {
         (c.cfg.pumpkin.transfer_host.clone(), c.cfg.pumpkin.transfer_port)
     }) else {
-        return;
+        return true;
     };
-    let host = if host_cfg.trim().is_empty() {
-        java.get_server_address()
-    } else {
-        host_cfg
+    let Some(host) = skins_core::refresh::transfer_host(&host_cfg, &java.get_server_address()) else {
+        if !WARNED_NO_HOST.swap(true, Ordering::Relaxed) {
+            warn!(
+                "No host to transfer players to for the skin refresh: the address a player connected with is unusable. \
+                 Set pumpkin.transferHost (and pumpkin.transferPort), or set pumpkin.selfRefresh to NOTICE. \
+                 Players get the NOTICE refresh until then."
+            );
+        }
+        return false;
     };
     let port = u16::try_from(port.clamp(1, 65535)).unwrap_or(25565);
     let name = player.get_name();
-    let tick = now_tick();
     with_marks(|m| {
         m.transfers.insert(uuid, TransferMark::new(tick));
+        m.transferred.insert(uuid, tick.saturating_add(skins_core::refresh::TRANSFER_GUARD_TICKS));
         m.transfers_done = m.transfers_done.saturating_add(1);
     });
     info!("TRANSFER {name} -> {host}:{port}");
     player.transfer(&host, port);
+    true
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -438,6 +464,12 @@ pub fn run_job(server: &Server, job: Later) {
             }
         }
         Later::GuiActions { uuid, payloads } => crate::gui::run_actions(server, uuid, &payloads),
+        Later::ProxyGuiActions { uuid, payloads } => crate::proxy::send_gui_actions(server, uuid, &payloads),
+        Later::ProxyApply { uuid, property, ack } => crate::proxy::apply(server, uuid, property, ack),
+        Later::ProxyGiveSkull { uuid, display_name, texture_hash, tries } => {
+            crate::proxy::give_skull(server, uuid, display_name, texture_hash, tries);
+        }
+        Later::ProxyOpenGui { uuid, inv } => crate::gui::open_proxy_inventory(server, uuid, *inv),
         Later::Resend { uuid } => {
             if let Some(player) = server.get_player_by_uuid(to_wit(uuid)) {
                 resend_state(&player);
@@ -450,6 +482,8 @@ pub fn run_job(server: &Server, job: Later) {
         }
         Later::LimboRescue { uuid } => rescue_from_limbo(server, uuid),
         Later::OfflineWarning { uuid } => offline_warning(server, uuid),
+        Later::UpdateCheck => crate::update::scheduled(server),
+        Later::OutdatedNotice { uuid } => crate::update::notify_admin(server, uuid),
         Later::IpcApply { uuid, property } => crate::ipc::run_apply(server, uuid, property),
         Later::IpcResolve { uuid } => crate::ipc::run_resolve(server, uuid),
         Later::Remount { uuid, vehicle, world, tries } => remount(server, uuid, vehicle, &world, tries),

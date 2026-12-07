@@ -1,0 +1,14 @@
+# Plan 06 B: with no recommendations available /skull random and /skin random log the Java warning
+# and do nothing (RandomSkinCommand: "No random skins available, skipping").
+# config: pumpkin.selfRefresh=NOTICE
+# config: advanced.noConnections=true
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console op {bot}
+wait 1s
+cmd skull random
+expect_log "No random skins available, skipping" 5s
+cmd skin random
+expect_no_chat "Your skin changed." 2s
+expect_no_log "ERROR"

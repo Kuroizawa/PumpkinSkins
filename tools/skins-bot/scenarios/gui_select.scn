@@ -1,6 +1,7 @@
 # Plan 05: a left click on a skin head closes the window (spec08 §4, §5.3), runs
 # `/skin set "<id>"` (chat message) and the second bot sees the new skin. OFFLINE: the custom skin is
 # made from a raw value. Companion: gui_select.bot2.
+# config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 4s
 console tellraw @a "SYNC_A_READY"

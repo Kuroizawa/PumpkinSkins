@@ -1,6 +1,7 @@
 # Feasibility experiment 1 (login with a stored skin). Offline: the skin is injected with
 # `skinsdebug setraw` (stored as custom skin raw_<name>), the bot reconnects, and its own tab
 # entry (and the server-side truth) must carry the stored value from the very first packet.
+# config: pumpkin.selfRefresh=NOTICE
 wait 2s
 console skinsdebug setraw {bot} STOREDSKINVALUEAAAA
 expect_log "raw skin raw_" 10s

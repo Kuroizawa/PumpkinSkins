@@ -1,4 +1,5 @@
 # Plan 04: commands.disableSkinCommand=true: /skin does not exist, /sr still does (as op).
+# config: pumpkin.selfRefresh=NOTICE
 # config: commands.disableSkinCommand=true
 wait 3s
 console op {bot}

@@ -31,6 +31,8 @@ async fn main() -> ExitCode {
     let mut server_log = None;
     let mut transcript_path = None;
     let mut report = None;
+    let mut stub_port: Option<u16> = None;
+    let mut stub_log = None;
     let mut verbose = false;
 
     let mut args = std::env::args().skip(1);
@@ -44,6 +46,8 @@ async fn main() -> ExitCode {
             "--server-log" => server_log = args.next(),
             "--transcript" => transcript_path = args.next(),
             "--report" => report = args.next(),
+            "--stub-port" => stub_port = args.next().and_then(|p| p.parse().ok()),
+            "--stub-log" => stub_log = args.next(),
             "-v" | "--verbose" => verbose = true,
             _ => return usage(),
         }
@@ -81,6 +85,9 @@ async fn main() -> ExitCode {
         );
     }
     let mut ctx = scenario::Ctx::new(bot, host.clone(), port, console, server_log, report);
+    ctx.base_dir = std::path::Path::new(&scenario_path).parent().map(std::path::Path::to_path_buf);
+    ctx.stub_port = stub_port;
+    ctx.stub_log = stub_log;
     let completed = ctx.run(&steps).await;
     println!(
         "SUMMARY {}: {} passed, {} failed{}",

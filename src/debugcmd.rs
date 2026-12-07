@@ -175,7 +175,7 @@ fn cmd_trip(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Res
 
 fn cmd_transfer(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
-    apply::transfer(server, to_uuid(player.get_id()));
+    let _ = apply::transfer(server, to_uuid(player.get_id()));
     say(sender, &format!("transfer of {} started", player.get_name()));
     Ok(1)
 }
@@ -235,6 +235,22 @@ fn cmd_info(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Res
     Ok(1)
 }
 
+/// `skinsdebug jobs`: the number of queued jobs and in-flight HTTP requests (no player needed).
+fn cmd_jobs(sender: &CommandSender, _server: &Server, _args: &ConsumedArgs) -> Result<i32, CommandError> {
+    let jobs = with_jobs(|j| j.count());
+    let (tick, last_us, max_us, over, later, handler_us) = with_sched(|s| {
+        (s.tick, s.last_tick_us, s.max_tick_us, s.ticks_over_hard_cap, s.pending_later(), s.max_handler_us)
+    });
+    say(
+        sender,
+        &format!(
+            "JOBS jobs={jobs} http={} later={later} tick={tick} lastTickUs={last_us} maxTickUs={max_us} overHardCap={over} maxHandlerUs={handler_us}",
+            crate::http::active_count()
+        ),
+    );
+    Ok(1)
+}
+
 fn cmd_selftest(sender: &CommandSender, server: &Server, _args: &ConsumedArgs) -> Result<i32, CommandError> {
     say(sender, "selftest started");
     crate::selftest::run(server);
@@ -271,6 +287,7 @@ pub fn register(context: &Context) {
         .then(player_cmd("trip", cmd_trip))
         .then(player_cmd("transfer", cmd_transfer))
         .then(player_cmd("info", cmd_info))
+        .then(CommandNode::literal("jobs").execute(Run(cmd_jobs)))
         .then(CommandNode::literal("selftest").execute(Run(cmd_selftest)));
     context.register_command(command, PERMISSION);
 }

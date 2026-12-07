@@ -14,6 +14,25 @@ pub const TRIP_TIMEOUT_TICKS: u64 = 100;
 /// Ticks a transfer mark lives (the client needs a TCP + login round trip; generous).
 pub const TRANSFER_MARK_TICKS: u64 = 20 * 60;
 
+/// Ticks after a transfer during which the player is not transferred again (loop guard).
+pub const TRANSFER_GUARD_TICKS: u64 = 20 * 60;
+
+/// Host of a TRANSFER self-refresh: `pumpkin.transferHost` when set, else the address the
+/// client connected with (the handshake address; Forge-style `\0` suffixes and a trailing dot
+/// removed). `None` when no usable host exists.
+#[must_use]
+pub fn transfer_host(configured: &str, handshake_address: &str) -> Option<String> {
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        return Some(configured.to_string());
+    }
+    let address = handshake_address.split('\0').next().unwrap_or("").trim().trim_end_matches('.');
+    let usable = !address.is_empty()
+        && address.len() <= 255
+        && address.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']'));
+    usable.then(|| address.to_string())
+}
+
 /// Where a login resolution stands for one player (E1-E3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginPhase {
@@ -166,6 +185,17 @@ impl Trip {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    #[test]
+    fn transfer_host_choice() {
+        assert_eq!(transfer_host("play.example.com", "other"), Some("play.example.com".to_string()));
+        assert_eq!(transfer_host("  ", "mc.example.com."), Some("mc.example.com".to_string()));
+        assert_eq!(transfer_host("", "mc.example.com\0FML\0"), Some("mc.example.com".to_string()));
+        assert_eq!(transfer_host("", "127.0.0.1"), Some("127.0.0.1".to_string()));
+        assert_eq!(transfer_host("", ""), None);
+        assert_eq!(transfer_host("", "\0FML"), None);
+        assert_eq!(transfer_host("", "bad host"), None);
+    }
+
     use super::*;
 
     fn trip() -> Trip {

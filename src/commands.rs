@@ -52,9 +52,11 @@ use crate::util::{now_secs, to_uuid, to_wit};
 /// real checks run in the dispatcher and the Java "no permission" text is shown (spec06 §2.4).
 pub const GATE: &str = "PumpkinSkins:command";
 
-/// Proxy-backend mode (spec06 §4.32). Unreachable until proxy mode exists (PARITY D12): only
-/// `/sr`, `/sr help`, `/sr status` and `/sr dump` would exist then.
-const PROXY_MODE: bool = false;
+/// Proxy-backend mode (spec06 §4.32, decided at start): only `/sr`, `/sr help`, `/sr status` and
+/// `/sr dump` exist then (`SRProxyCommand`).
+fn proxy_mode() -> bool {
+    crate::state::is_proxy_mode()
+}
 
 /// Run-time of an interrupted command: the runner and who runs it.
 struct Active {
@@ -218,7 +220,7 @@ pub fn register(context: &Context) {
             Root::Skull => skull_off,
             Root::Skins => gui_off,
             Root::Sr => false,
-        } || (PROXY_MODE && root != Root::Sr);
+        } || (proxy_mode() && root != Root::Sr);
         if disabled {
             info!("The /{} command is disabled by the configuration", root.name());
             continue;
@@ -256,7 +258,7 @@ pub fn run_line(server: &Server, root: Root, line: &str, sender: &Sender, has: &
             return;
         }
     };
-    if PROXY_MODE && !matches!(parsed.cmd, Cmd::Sr | Cmd::SrHelp | Cmd::SrHelpQuery | Cmd::SrStatus | Cmd::SrDump) {
+    if proxy_mode() && !matches!(parsed.cmd, Cmd::Sr | Cmd::SrHelp | Cmd::SrHelpQuery | Cmd::SrStatus | Cmd::SrDump) {
         return;
     }
     let bypass = sender.uuid().is_none() || has(Perm::BypassCooldown);
@@ -317,7 +319,7 @@ fn dump_request(server: &Server) -> Option<skins_core::connections::http::HttpRe
                 ci_name: "unknown".to_string(),
                 ci_build_number: "unknown".to_string(),
             },
-            plugin_info: build_dump_plugin_info(&c.cfg, Some(false)),
+            plugin_info: build_dump_plugin_info(&c.cfg, Some(proxy_mode())),
             environment_info: DumpEnvironmentInfo {
                 hybrid: false,
                 platform: "pumpkin".to_string(),
@@ -465,6 +467,7 @@ fn drive(server: &Server, mut active: Active, mut answer: Answer) {
                 platform_version: &platform_version,
                 plugin_version: env!("CARGO_PKG_VERSION"),
                 commit: env!("PUMPKINSKINS_COMMIT"),
+                proxy_mode: proxy_mode(),
             };
             let out = runner.step(&mut env, step_answer);
             let logs = env.adapter.take_logs();
@@ -563,7 +566,16 @@ fn execute(server: &Server, sender: &Sender, effects: Vec<Effect>) {
             }
             Effect::OpenGui { player: uuid } => crate::gui::open_menu(server, uuid),
             Effect::ScheduleCooldownDeletion { owner, group, at_secs } => {
-                crate::tick::schedule_cooldown_deletions(vec![(at_secs, owner, group)]);
+                if at_secs <= now_secs() {
+                    // A zero-second cooldown (`commands.skinChangeCooldown: 0`): Java's executor runs
+                    // the deletion task at once; waiting for the next tick would refuse a second
+                    // command that arrives within the same second.
+                    crate::state::with_core(|c| {
+                        skins_core::storage::CooldownStore::remove(&mut c.adapter, owner, &group);
+                    });
+                } else {
+                    crate::tick::schedule_cooldown_deletions(vec![(at_secs, owner, group)]);
+                }
             }
             Effect::Log(kind, text) => match kind {
                 LogKind::Debug => debug!("{text}"),
@@ -606,6 +618,11 @@ fn give_head(server: &Server, uuid: Uuid, item_name: &str, property: &SkinProper
     let stack = ItemStack::new("player_head", 1);
     stack.set_component(DataComponent::Profile, &skull_profile_component(&hash));
     stack.set_custom_name(Some(TextComponent::text(item_name)));
+    give_stack(&player, stack);
+}
+
+/// Put `stack` into the first free inventory slot; a full inventory discards it (as in Java).
+pub(crate) fn give_stack(player: &Player, stack: ItemStack) {
     for slot in 0u8..36 {
         if player.get_inventory_item(slot).is_none() {
             player.set_inventory_item(slot, Some(stack));

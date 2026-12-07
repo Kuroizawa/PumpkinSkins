@@ -1,6 +1,7 @@
 # Plan 05: the recommendations source (index 2) after the custom skins, loaded from
 # recommendations.json at start (no fetch: connections are disabled), and choosing one runs
 # `/skin set "sr-recommendation-<id>"` (stored as a custom skin of that name, spec08 §3.3).
+# config: pumpkin.selfRefresh=NOTICE
 # config: advanced.noConnections=true
 # file: recommendations.json=gui_recs_30.json
 wait 3s

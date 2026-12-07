@@ -137,6 +137,8 @@ pub struct Env<'a, A: StorageAdapter> {
     pub platform_version: &'a str,
     pub plugin_version: &'a str,
     pub commit: &'a str,
+    /// Proxy backend mode (`SRServerPlugin.isProxyMode()`).
+    pub proxy_mode: bool,
 }
 
 /// The result of one step.
@@ -1355,7 +1357,7 @@ impl Runner {
         out.plain(Message::Divider);
         out.send(Message::AdmincommandStatusSummaryVersion, vec![Placeholder::parsed("version", env.plugin_version)]);
         out.send(Message::AdmincommandStatusSummaryServer, vec![Placeholder::parsed("version", env.platform_version)]);
-        out.send(Message::AdmincommandStatusSummaryProxymode, vec![Placeholder::parsed("proxy_mode", "false")]);
+        out.send(Message::AdmincommandStatusSummaryProxymode, vec![Placeholder::parsed("proxy_mode", env.proxy_mode.to_string())]);
         out.send(Message::AdmincommandStatusSummaryCommit, vec![Placeholder::parsed("hash", env.commit)]);
         out.plain(Message::Divider);
     }
@@ -1441,6 +1443,7 @@ mod tests {
                     platform_version: "1.0",
                     plugin_version: "2.0",
                     commit: "abc",
+                    proxy_mode: false,
                 };
                 let out = runner.step(&mut env, ans);
                 effects.extend(out.effects);

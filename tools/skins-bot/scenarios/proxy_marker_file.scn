@@ -1,0 +1,15 @@
+# Plan 06 D2: with detection AUTO the deprecated marker files decide (spec05 §2.5): enableProxyMode.txt
+# switches proxy mode on with the deprecation warning; the legacy README file is deleted at start.
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+# file: enableProxyMode.txt=proxy/marker.txt
+# file: enableSkinStorageAPI.txt=proxy/marker.txt
+# file: (README) Use proxy config for settings! (README).txt=proxy/marker.txt
+wait 3s
+log_rewind
+expect_log "Proxy mode files are deprecated, please use the config file instead." 5s
+expect_log "Proxy mode API files are deprecated, please use the config file instead." 5s
+expect_log "This plugin is running in PROXY mode!" 5s
+expect_no_file "(README) Use proxy config for settings! (README).txt"
+expect_no_log "ERROR"

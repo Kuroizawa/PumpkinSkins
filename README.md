@@ -91,10 +91,10 @@ Over Pumpkin IPC with JSON requests: see `docs/API.md` and `examples/skins-api-c
 
 ## Limitations
 
-- Seeing your own new skin needs a reconnect on plugin API v0.1 (`pumpkin.selfRefresh`).
+- Seeing your own new skin needs a reconnect on plugin API v0.1: by default (`pumpkin.selfRefresh: TRANSFER`) the plugin transfers the player to the address they connected with (port `pumpkin.transferPort`, default 25565; needs `accepts_transfers = true`); `NOTICE` only asks them to rejoin.
 - Bedrock players: only an explicitly stored skin is applied, no lookups (Floodgate rule).
-- Proxy mode (backend behind a proxy running SkinsRestorer) is not implemented.
-- No update check, no bStats, no MySQL/PostgreSQL.
+- Proxy backend mode (a Pumpkin server behind a proxy that runs SkinsRestorer, `sr:messagechannel`) is implemented, but `server.proxyMode.detection: AUTO` cannot ask the host whether it is behind a proxy: set `ENABLED` there.
+- The update check runs as in SkinsRestorer (banner in the log, `OUTDATED` message for admins) but there is no auto-updater; no bStats, no MySQL/PostgreSQL.
 - The void limbo world used for refreshing leaves a few hundred KB of region files once visited.
 
 All deviations with proof: `docs/port/PARITY.md`. Manual checks that need a real client:

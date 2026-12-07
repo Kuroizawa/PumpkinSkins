@@ -45,6 +45,8 @@ pub struct Core {
 pub struct Marks {
     pub login: HashMap<Uuid, LoginPhase>,
     pub transfers: HashMap<Uuid, TransferMark>,
+    /// Players transferred for a skin lately (tick until which they are not transferred again).
+    pub transferred: HashMap<Uuid, u64>,
     pub trips: HashMap<Uuid, Trip>,
     /// Trips of players who left mid-trip: where to send them when they come back.
     pub lost: HashMap<Uuid, Trip>,
@@ -75,6 +77,8 @@ pub struct State {
     pub tick_task: AtomicU32,
     pub next_job_id: AtomicU64,
     pub shutting_down: AtomicBool,
+    /// Proxy backend mode (`server.proxyMode`, decided once at start; plan 06 D2).
+    pub proxy_mode: AtomicBool,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -91,6 +95,7 @@ pub fn state() -> &'static State {
         tick_task: AtomicU32::new(u32::MAX),
         next_job_id: AtomicU64::new(1),
         shutting_down: AtomicBool::new(false),
+        proxy_mode: AtomicBool::new(false),
     })
 }
 
@@ -138,4 +143,10 @@ pub fn data_dir() -> String {
 
 pub fn set_data_dir(dir: &str) {
     *lock(&state().data_dir) = dir.to_string();
+}
+
+/// Is this server a backend behind a proxy (decided at start, never changed by a reload)?
+#[must_use]
+pub fn is_proxy_mode() -> bool {
+    state().proxy_mode.load(std::sync::atomic::Ordering::Relaxed)
 }

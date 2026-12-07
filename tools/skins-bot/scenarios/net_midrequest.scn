@@ -1,0 +1,47 @@
+# Plan 06 C3: events in the middle of an HTTP request (the stub never answers): the player leaves, the
+# admin runs /sr reload, the plugin is unloaded. Nothing traps, the job queue ends empty, the server
+# lives on.
+# config: pumpkin.selfRefresh=NOTICE
+# stub: on
+# allow-log: An unexpected error occurred while executing a command
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console op {bot}
+wait 1s
+# --- the player leaves while the lookup hangs
+stub hang
+cmd skin set Lv1
+wait 1s
+expect_stub "POST /api.minecraftservices.com" 3s
+reconnect 40s
+stub reset
+mark
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+expect_no_chat "Failed to get UUID" 1s
+# --- /sr reload while the lookup hangs: the lookup still ends with its answer
+console op {bot}
+mark
+stub hang
+cmd skin set Rl1
+wait 1s
+console sr reload
+expect_log "The configuration and locale files were reloaded." 10s
+expect_chat "Error: Failed to get UUID for player: Rl1" 60s
+stub reset
+mark
+console skinsdebug jobs
+expect_log "JOBS jobs=0 http=0" 5s
+# --- plugin unload while the lookup hangs
+stub hang
+cmd skin set Un1
+wait 1s
+mark
+console plugin unload PumpkinSkins
+expect_log "PumpkinSkins 1.0.0 unloaded" 10s
+wait 3s
+console tellraw @a "STILL_ALIVE"
+expect_chat "STILL_ALIVE" 5s
+expect_no_log "wasm backtrace"
+expect_no_log "panicked"

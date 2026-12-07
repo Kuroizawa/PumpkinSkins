@@ -143,6 +143,7 @@ fn command_help_renders() -> Result<String, String> {
                 platform_version: "",
                 plugin_version: env!("CARGO_PKG_VERSION"),
                 commit: "",
+                proxy_mode: false,
             };
             runner.step(&mut env, answer)
         })
@@ -443,6 +444,7 @@ fn start_network(server: &Server) {
     if no_conn {
         skip("mojang_https_get", "advanced.noConnections is set");
         skip("mojang_profile_lookup", "advanced.noConnections is set");
+        skip("update_check_release", "advanced.noConnections is set");
         return;
     }
     // The console `/sr status` goes through the real command and the job system.
@@ -453,6 +455,11 @@ fn start_network(server: &Server) {
             jobs::spawn(Kind::Selftest { name: "mojang_https_get" }, Machine::Raw(Some(req)));
         }
         Err(e) => report("mojang_https_get", Err(err(e))),
+    }
+    // The update check against the real release endpoint (read-only GET): SKIP when it cannot be reached.
+    if let Ok(req) = skins_core::update::build_update_request(false, &ua) {
+        PENDING.fetch_add(1, Ordering::Relaxed);
+        jobs::spawn(Kind::Selftest { name: "update_check_release" }, Machine::Raw(Some(req)));
     }
     if let Some(machine) = with_core(|c| ServiceCheckerMachine::new(&mut c.rng)) {
         PENDING.fetch_add(1, Ordering::Relaxed);
@@ -475,6 +482,14 @@ pub fn on_job(name: &'static str, out: Output) {
             );
         }
         ("mojang_https_get", Output::Raw(Err(e))) => skip(name, &e),
+        ("update_check_release", Output::Raw(Err(e))) => skip(name, &e),
+        ("update_check_release", Output::Raw(Ok(resp))) => {
+            if resp.status == 403 || resp.status == 429 {
+                skip(name, &format!("GitHub rate limit (status {})", resp.status));
+            } else {
+                report(name, skins_core::update::parse_release(&resp).map(|tag| format!("latest={tag}")));
+            }
+        }
         ("mojang_profile_lookup", Output::PlayerSkin(Ok(Some(found)))) => {
             let signed = !found.skin_property.signature.is_empty();
             report(
