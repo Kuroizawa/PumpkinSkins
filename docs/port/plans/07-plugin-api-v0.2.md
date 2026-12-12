@@ -99,13 +99,25 @@ Commit.
 
 Commit.
 
-## Phase 4: limits that v0.2 lifts
+## Phase 4: replace every workaround that v0.2 can do natively
 
-From the phase 0 list, in this order of value: (1) own skin without reconnect, (3) window close,
-(5) Bedrock, (2), (4), (6). For each: edge-case matrix first (below is the start), implement only
-what is verified in the source and by a scenario, keep the old route as a config choice where the
-new one cannot be proven with the bot (`pumpkin.selfRefresh` gains a value, the default changes
-only when the new route is proven). Each item is its own commit.
+Phase 4 is not optional polish. Wherever v0.2 offers the normal, native way to do something this
+plugin does through a workaround, the workaround is replaced by the native route. A workaround
+stays only when the new source shows (file and line) that v0.2 still cannot do it, or when the
+native route fails a scenario that was run; "it works as it is" is not a reason to keep one.
+
+The phase 0 list of workarounds is made complete first: code comments, `PARITY.md`,
+`EXPERIMENTS.md`, the plans, every `execute_command` use, polling in place of events, the limbo
+world, the transfer-based self refresh, packet tricks in place of host calls, the stale inventory
+handler after the menu closes, the Bedrock limits. Then every entry is taken in turn, starting
+with the most valuable: (1) own skin without reconnect, (3) window close, (5) Bedrock, (2), (4),
+(6), then the rest. For each: edge-case matrix first (below is the start of one), a scenario, and
+its own commit.
+
+Where the native route is proven, it becomes the default and the workaround's code and config
+value are removed, not kept as a second path. An old config value must still be read without an
+error and mapped to the new behaviour. No feature is dropped and no data is lost. A replacement
+that cannot be proven with the bot is not shipped blind: it is reported as "needs a real client".
 
 Self refresh matrix to complete: player in a vehicle, sleeping, dead, in the limbo world, in
 another dimension, with an open container, flying/gliding, with potion effects, during the first
@@ -141,4 +153,6 @@ Commit.
 
 What was verified by running (with the numbers), what only by reading source, every behaviour that
 differs from 1.0.2, the limits lifted and the ones kept with proof, the commit list, and what a
-real Java or Bedrock client still has to confirm.
+real Java or Bedrock client still has to confirm. The report has a table of every workaround with
+the columns: workaround, native route found (source reference), and outcome (replaced / kept with
+proof / needs a real client).
