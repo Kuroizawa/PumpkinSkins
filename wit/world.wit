@@ -1,0 +1,10 @@
+// The WASI 0.3 interfaces PumpkinSkins calls itself (outbound HTTP and a timer). The packages in
+// `deps/` are the WASI 0.3.0 WIT files the Pumpkin 0.3.0 host implements (copied unchanged from
+// wasmtime-wasi-http 51.0.1); bindings are generated with the same wit-bindgen version as the
+// Pumpkin plugin API so the component has one async runtime.
+package pumpkin-skins:host-io;
+
+world host-io {
+  import wasi:http/client@0.3.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+}

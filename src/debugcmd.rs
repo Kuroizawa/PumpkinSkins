@@ -54,10 +54,27 @@ fn target(server: &Server, args: &ConsumedArgs) -> Result<Player, CommandError> 
         .ok_or_else(|| fail(&format!("Player {name} is not online.")))
 }
 
-struct Run(fn(&CommandSender, &Server, &ConsumedArgs) -> Result<i32, CommandError>);
+/// The sub-commands (an enum, not function pointers: some of them are async).
+#[derive(Clone, Copy)]
+enum Cmd {
+    Http,
+    Set,
+    SetRaw,
+    Clear,
+    Apply,
+    Update,
+    Refresh,
+    Trip,
+    Transfer,
+    Info,
+    Jobs,
+    Selftest,
+}
+
+struct Run(Cmd);
 
 impl CommandHandler for Run {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         server: Server,
@@ -66,7 +83,21 @@ impl CommandHandler for Run {
         if !sender.is_console() {
             return Err(fail("skinsdebug is a console command."));
         }
-        (self.0)(&sender, &server, &args)
+        let (sender, server, args) = (&sender, &server, &args);
+        match self.0 {
+            Cmd::Http => cmd_http(sender, server, args),
+            Cmd::Set => cmd_set(sender, server, args).await,
+            Cmd::SetRaw => cmd_setraw(sender, server, args).await,
+            Cmd::Clear => cmd_clear(sender, server, args).await,
+            Cmd::Apply => cmd_apply(sender, server, args).await,
+            Cmd::Update => cmd_update(sender, server, args),
+            Cmd::Refresh => cmd_refresh(sender, server, args).await,
+            Cmd::Trip => cmd_trip(sender, server, args).await,
+            Cmd::Transfer => cmd_transfer(sender, server, args).await,
+            Cmd::Info => cmd_info(sender, server, args),
+            Cmd::Jobs => cmd_jobs(sender, server, args),
+            Cmd::Selftest => cmd_selftest(sender, server, args).await,
+        }
     }
 }
 
@@ -78,11 +109,8 @@ fn greedy(name: &str) -> CommandNode {
     CommandNode::argument(name, &ArgumentType::String(StringType::Greedy))
 }
 
-fn player_cmd(
-    name: &str,
-    f: fn(&CommandSender, &Server, &ConsumedArgs) -> Result<i32, CommandError>,
-) -> CommandNode {
-    CommandNode::literal(name).then(word("player").execute(Run(f)))
+fn player_cmd(name: &str, cmd: Cmd) -> CommandNode {
+    CommandNode::literal(name).then(word("player").execute(Run(cmd)))
 }
 
 fn cmd_http(sender: &CommandSender, _server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
@@ -97,18 +125,18 @@ fn cmd_http(sender: &CommandSender, _server: &Server, args: &ConsumedArgs) -> Re
 }
 
 /// `set <player> <input>`: the real `/skin set <input> <player>` handler, run as the console.
-fn cmd_set(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_set(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
     let input = simple(args, "input");
     say(sender, &format!("resolving '{input}' for {}", player.get_name()));
     let line = format!("set {} {}", commands::quote(&input), player.get_name());
-    commands::run_console(server, Root::Skin, &line);
+    commands::run_console(server, Root::Skin, &line).await;
     Ok(1)
 }
 
 /// `setraw <player> <value> [signature]`: inject a property without any network (offline tests).
 /// It is stored as the custom skin `raw_<name>` so the login path re-applies it.
-fn cmd_setraw(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_setraw(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
     let value = simple(args, "value");
     let signature = simple(args, "signature");
@@ -128,23 +156,23 @@ fn cmd_setraw(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> R
         return Err(fail("PumpkinSkins is not initialised."));
     }
     say(sender, &format!("raw skin {skin_name} value={} stored", value_hash(&property.value)));
-    apply::apply_skin(server, uuid, property, true);
+    apply::apply_skin(server, uuid, property, true).await;
     Ok(1)
 }
 
 /// `clear <player>`: the real `/skin clear <player>` handler, run as the console.
-fn cmd_clear(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_clear(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
     say(sender, &format!("clearing the stored skin of {}", player.get_name()));
-    commands::run_console(server, Root::Skin, &format!("clear {}", player.get_name()));
+    commands::run_console(server, Root::Skin, &format!("clear {}", player.get_name())).await;
     Ok(1)
 }
 
 /// `apply <player>`: the real `/sr applyskin <player>` handler, run as the console.
-fn cmd_apply(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_apply(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
     say(sender, &format!("re-resolving the skin of {}", player.get_name()));
-    commands::run_console(server, Root::Sr, &format!("applyskin {}", player.get_name()));
+    commands::run_console(server, Root::Sr, &format!("applyskin {}", player.get_name())).await;
     Ok(1)
 }
 
@@ -159,23 +187,23 @@ fn cmd_update(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> R
     Ok(1)
 }
 
-fn cmd_refresh(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_refresh(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
-    apply::refresh(server, to_uuid(player.get_id()));
+    apply::refresh(server, to_uuid(player.get_id())).await;
     say(sender, &format!("refresh of {} started", player.get_name()));
     Ok(1)
 }
 
-fn cmd_trip(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_trip(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
-    apply::start_trip(server, to_uuid(player.get_id()), false);
+    apply::start_trip(server, to_uuid(player.get_id()), false).await;
     say(sender, &format!("round trip of {} started", player.get_name()));
     Ok(1)
 }
 
-fn cmd_transfer(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_transfer(sender: &CommandSender, server: &Server, args: &ConsumedArgs) -> Result<i32, CommandError> {
     let player = target(server, args)?;
-    let _ = apply::transfer(server, to_uuid(player.get_id()));
+    let _ = apply::transfer(server, to_uuid(player.get_id())).await;
     say(sender, &format!("transfer of {} started", player.get_name()));
     Ok(1)
 }
@@ -251,14 +279,14 @@ fn cmd_jobs(sender: &CommandSender, _server: &Server, _args: &ConsumedArgs) -> R
     Ok(1)
 }
 
-fn cmd_selftest(sender: &CommandSender, server: &Server, _args: &ConsumedArgs) -> Result<i32, CommandError> {
+async fn cmd_selftest(sender: &CommandSender, server: &Server, _args: &ConsumedArgs) -> Result<i32, CommandError> {
     say(sender, "selftest started");
-    crate::selftest::run(server);
+    crate::selftest::run(server).await;
     Ok(1)
 }
 
 /// Register the permission and the command.
-pub fn register(context: &Context) {
+pub async fn register(context: &Context) {
     let _ = context.register_permission(&Permission {
         node: PERMISSION.to_string(),
         description: "Use the temporary skinsdebug console command".to_string(),
@@ -266,28 +294,28 @@ pub fn register(context: &Context) {
         children: Vec::new(),
     });
     let command = Command::new(&["skinsdebug".to_string()], "PumpkinSkins step-03 debug command")
-        .then(CommandNode::literal("http").then(greedy("url").execute(Run(cmd_http))))
+        .then(CommandNode::literal("http").then(greedy("url").execute(Run(Cmd::Http))))
         .then(
             CommandNode::literal("set")
-                .then(word("player").then(greedy("input").execute(Run(cmd_set)))),
+                .then(word("player").then(greedy("input").execute(Run(Cmd::Set)))),
         )
         .then(
             CommandNode::literal("setraw").then(
                 word("player").then(
                     word("value")
-                        .execute(Run(cmd_setraw))
-                        .then(word("signature").execute(Run(cmd_setraw))),
+                        .execute(Run(Cmd::SetRaw))
+                        .then(word("signature").execute(Run(Cmd::SetRaw))),
                 ),
             ),
         )
-        .then(player_cmd("clear", cmd_clear))
-        .then(player_cmd("apply", cmd_apply))
-        .then(player_cmd("update", cmd_update))
-        .then(player_cmd("refresh", cmd_refresh))
-        .then(player_cmd("trip", cmd_trip))
-        .then(player_cmd("transfer", cmd_transfer))
-        .then(player_cmd("info", cmd_info))
-        .then(CommandNode::literal("jobs").execute(Run(cmd_jobs)))
-        .then(CommandNode::literal("selftest").execute(Run(cmd_selftest)));
-    context.register_command(command, PERMISSION);
+        .then(player_cmd("clear", Cmd::Clear))
+        .then(player_cmd("apply", Cmd::Apply))
+        .then(player_cmd("update", Cmd::Update))
+        .then(player_cmd("refresh", Cmd::Refresh))
+        .then(player_cmd("trip", Cmd::Trip))
+        .then(player_cmd("transfer", Cmd::Transfer))
+        .then(player_cmd("info", Cmd::Info))
+        .then(CommandNode::literal("jobs").execute(Run(Cmd::Jobs)))
+        .then(CommandNode::literal("selftest").execute(Run(Cmd::Selftest)));
+    context.register_command(command, PERMISSION.to_string()).await;
 }

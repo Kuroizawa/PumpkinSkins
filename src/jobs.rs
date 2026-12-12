@@ -177,7 +177,7 @@ fn mark_bedrock(machine: &mut Machine) {
 
 /// Add a job and run its first step at once (the stored-skin path of the login must not wait a
 /// tick, E2). The first step is cheap: storage reads and, at most, starting a request.
-pub fn spawn_now(server: &Server, kind: Kind, mut machine: Machine) {
+pub async fn spawn_now(server: &Server, kind: Kind, mut machine: Machine) {
     mark_bedrock(&mut machine);
     let id = state().next_job_id.fetch_add(1, Ordering::Relaxed);
     let started_ms = now_ms();
@@ -189,7 +189,7 @@ pub fn spawn_now(server: &Server, kind: Kind, mut machine: Machine) {
         started_ms,
     };
     match advance(&mut job, Instant::now() + Duration::from_millis(3)) {
-        Some(out) => crate::complete::on_complete(server, job.kind, out, started_ms),
+        Some(out) => crate::complete::on_complete(server, job.kind, out, started_ms).await,
         None => with_jobs(|j| j.list.push(job)),
     }
 }
@@ -406,7 +406,7 @@ fn failed_output(machine: &Machine) -> Output {
 }
 
 /// Drive every job once (called from the tick). `budget` bounds the time spent.
-pub fn poll_jobs(server: &Server, budget: Duration) {
+pub async fn poll_jobs(server: &Server, budget: Duration) {
     let start = Instant::now();
     let deadline = start + budget;
     let mut batch: Vec<Job> = with_jobs(|j| std::mem::take(&mut j.list));
@@ -433,7 +433,7 @@ pub fn poll_jobs(server: &Server, budget: Duration) {
         });
         for (id, kind, out, started_ms) in finished {
             debug!("job {id} finished after {} ms: {:?}", now_ms().saturating_sub(started_ms), kind);
-            crate::complete::on_complete(server, kind, out, started_ms);
+            crate::complete::on_complete(server, kind, out, started_ms).await;
         }
     }
     drive_batch();

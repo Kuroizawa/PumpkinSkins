@@ -140,6 +140,18 @@ fn online_players(server: &Server) -> Vec<OnlinePlayer> {
         .collect()
 }
 
+/// The permissions a command sender holds. `has_permission` is async on API v0.2 while the core
+/// dispatcher asks synchronously, so every node is looked up once before the line is parsed.
+async fn granted_perms(sender: &CommandSender) -> Vec<Perm> {
+    let mut granted = Vec::new();
+    for p in perm::ALL {
+        if sender.has_permission(p.node()).await {
+            granted.push(p);
+        }
+    }
+    granted
+}
+
 fn dismissed(sender: &Sender) -> bool {
     match sender.uuid() {
         Some(u) => with_core(|c| {
@@ -151,21 +163,22 @@ fn dismissed(sender: &Sender) -> bool {
 }
 
 impl CommandHandler for Entry {
-    fn handle(
+    async fn handle(
         &self,
         sender: CommandSender,
         server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let who = sender_of(&sender);
-        let has = |p: Perm| sender.has_permission(&server, &p.node());
-        run_line(&server, self.0, &simple(&args), &who, &has);
+        let granted = granted_perms(&sender).await;
+        let has = |p: Perm| granted.contains(&p);
+        run_line(&server, self.0, &simple(&args), &who, &has).await;
         Ok(1)
     }
 }
 
 impl CommandSuggestionHandler for Suggester {
-    fn suggest(
+    async fn suggest(
         &self,
         sender: CommandSender,
         server: Server,
@@ -173,7 +186,8 @@ impl CommandSuggestionHandler for Suggester {
     ) -> CommandSuggestions {
         let who = sender_of(&sender);
         let online = online_players(&server);
-        let has = |p: Perm| sender.has_permission(&server, &p.node());
+        let granted = granted_perms(&sender).await;
+        let has = |p: Perm| granted.contains(&p);
         let ctx = DispatchCtx {
             sender: &who,
             online: &online,
@@ -199,7 +213,7 @@ fn root_description(root: Root) -> &'static str {
 
 /// Register the permissions and the command roots (the `disable*Command` flags are read here,
 /// once, like Java does at start-up: spec06 §4.0).
-pub fn register(context: &Context) {
+pub async fn register(context: &Context) {
     register_permissions(context);
     let (skin_off, skull_off, gui_off) = with_core(|c| {
         (
@@ -229,7 +243,7 @@ pub fn register(context: &Context) {
                     .execute(Entry(root))
                     .suggest(Suggester(root)),
             );
-        context.register_command(command, GATE);
+        context.register_command(command, GATE.to_string()).await;
     }
 }
 
@@ -238,7 +252,7 @@ pub fn register(context: &Context) {
 // ---------------------------------------------------------------------------------------------
 
 /// Run one command line (`line` is everything after the root word) for `sender`.
-pub fn run_line(server: &Server, root: Root, line: &str, sender: &Sender, has: &dyn Fn(Perm) -> bool) {
+pub async fn run_line(server: &Server, root: Root, line: &str, sender: &Sender, has: &dyn Fn(Perm) -> bool) {
     let online = online_players(server);
     let ctx = DispatchCtx {
         sender,
@@ -249,7 +263,7 @@ pub fn run_line(server: &Server, root: Root, line: &str, sender: &Sender, has: &
     let parsed = match dispatch(root, line, &ctx) {
         Ok(p) => p,
         Err(e) => {
-            execute(server, sender, vec![e.to_effect()]);
+            execute(server, sender, vec![e.to_effect()]).await;
             return;
         }
     };
@@ -259,17 +273,17 @@ pub fn run_line(server: &Server, root: Root, line: &str, sender: &Sender, has: &
     let bypass = sender.uuid().is_none() || has(Perm::BypassCooldown);
     let blocked = with_core(|c| pre_check(&parsed, sender, &mut c.adapter, bypass, now_secs())).flatten();
     if let Some(effect) = blocked {
-        execute(server, sender, vec![effect]);
+        execute(server, sender, vec![effect]).await;
         return;
     }
     let id = state().next_job_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let active = Active { id, runner: Runner::new(sender.clone(), parsed), sender: sender.clone() };
-    drive(server, active, Answer::Start);
+    drive(server, active, Answer::Start).await;
 }
 
 /// Run a command as the console (`skinsdebug` uses the real handlers, plan B5).
-pub fn run_console(server: &Server, root: Root, line: &str) {
-    run_line(server, root, line, &Sender::Console, &|_| true);
+pub async fn run_console(server: &Server, root: Root, line: &str) {
+    run_line(server, root, line, &Sender::Console, &|_| true).await;
 }
 
 /// Quote a token for the core tokenizer (backslash escapes inside quotes).
@@ -285,24 +299,25 @@ enum Next {
     Abort,
 }
 
-fn resolve_perms(server: &Server, sender: &Sender, nodes: &[String]) -> Option<PermSet> {
+async fn resolve_perms(server: &Server, sender: &Sender, nodes: &[String]) -> Option<PermSet> {
     match sender {
         Sender::Console => Some(PermSet::new(true)),
         Sender::Player { uuid, .. } => {
             let player = server.get_player_by_uuid(to_wit(*uuid))?;
             let mut set = PermSet::new(false);
             for node in nodes {
-                set.insert(node.clone(), player.has_permission(node));
+                let granted = player.has_permission(node.clone()).await;
+                set.insert(node.clone(), granted);
             }
             Some(set)
         }
     }
 }
 
-fn start_need(server: &Server, id: u64, sender: &Sender, need: Need) -> Next {
+async fn start_need(server: &Server, id: u64, sender: &Sender, need: Need) -> Next {
     let kind = Kind::Command { id };
     match need {
-        Need::Perms(nodes) => match resolve_perms(server, sender, &nodes) {
+        Need::Perms(nodes) => match resolve_perms(server, sender, &nodes).await {
             Some(set) => Next::Now(Answer::Perms(set)),
             None => Next::Abort,
         },
@@ -351,7 +366,7 @@ fn start_need(server: &Server, id: u64, sender: &Sender, need: Need) -> Next {
 }
 
 /// Step `active` with `answer` until it finishes or waits for a job.
-fn drive(server: &Server, mut active: Active, mut answer: Answer) {
+async fn drive(server: &Server, mut active: Active, mut answer: Answer) {
     // Bounded: a runner asks for at most a few inline answers in a row (R4).
     for _ in 0..64 {
         // Host calls first, with no lock held.
@@ -423,9 +438,9 @@ fn drive(server: &Server, mut active: Active, mut answer: Answer) {
             warn!("A command was dropped: PumpkinSkins is not initialised");
             return;
         };
-        execute(server, &active.sender, out.effects);
+        execute(server, &active.sender, out.effects).await;
         let Some(need) = out.need else { return };
-        match start_need(server, active.id, &active.sender, need) {
+        match start_need(server, active.id, &active.sender, need).await {
             Next::Now(a) => answer = a,
             Next::Abort => return,
             Next::Spawned => {
@@ -438,7 +453,7 @@ fn drive(server: &Server, mut active: Active, mut answer: Answer) {
 }
 
 /// A command job finished (`complete.rs`).
-pub fn on_job(server: &Server, id: u64, out: Output) {
+pub async fn on_job(server: &Server, id: u64, out: Output) {
     let Some(active) = take_active(id) else { return };
     let answer = match out {
         Output::Find(r) => Answer::Find(r),
@@ -450,7 +465,7 @@ pub fn on_job(server: &Server, id: u64, out: Output) {
         Output::Purge(ok) => Answer::Purged(ok),
         Output::PlayerSkin(_) | Output::Recs | Output::Raw(_) => return,
     };
-    drive(server, active, answer);
+    drive(server, active, answer).await;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -458,7 +473,7 @@ pub fn on_job(server: &Server, id: u64, out: Output) {
 // ---------------------------------------------------------------------------------------------
 
 /// Run the effects in order. Messages go to the sender only while the sender is still there.
-fn execute(server: &Server, sender: &Sender, effects: Vec<Effect>) {
+async fn execute(server: &Server, sender: &Sender, effects: Vec<Effect>) {
     let player = match sender {
         Sender::Player { uuid, .. } => server.get_player_by_uuid(to_wit(*uuid)),
         Sender::Console => None,
@@ -497,12 +512,12 @@ fn execute(server: &Server, sender: &Sender, effects: Vec<Effect>) {
                 }
             }
             Effect::Apply { player: uuid, property } => {
-                crate::apply::apply_skin(server, uuid, property, true);
+                crate::apply::apply_skin(server, uuid, property, true).await;
             }
             Effect::GiveHead { player: uuid, item_name, property } => {
-                give_head(server, uuid, &item_name, &property);
+                give_head(server, uuid, &item_name, &property).await;
             }
-            Effect::OpenGui { player: uuid } => crate::gui::open_menu(server, uuid),
+            Effect::OpenGui { player: uuid } => crate::gui::open_menu(server, uuid).await,
             Effect::ScheduleCooldownDeletion { owner, group, at_secs } => {
                 if at_secs <= now_secs() {
                     // A zero-second cooldown (`commands.skinChangeCooldown: 0`): Java's executor runs
@@ -547,23 +562,23 @@ fn execute(server: &Server, sender: &Sender, effects: Vec<Effect>) {
 /// `adapter.giveSkullItem`: a player head with the `profile` component, put into the first free
 /// slot; Java ignores the `addItem` overflow, so a full inventory discards the head (spec06
 /// §4.36, spec09 §6).
-fn give_head(server: &Server, uuid: Uuid, item_name: &str, property: &SkinProperty) {
+async fn give_head(server: &Server, uuid: Uuid, item_name: &str, property: &SkinProperty) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else { return };
     let Ok(hash) = get_skin_texture_hash(&property.value) else {
         warn!("The skull of {} has no texture hash", player.get_name());
         return;
     };
     let stack = ItemStack::new("player_head", 1);
-    stack.set_component(DataComponent::Profile, &skull_profile_component(&hash));
-    stack.set_custom_name(Some(TextComponent::text(item_name)));
-    give_stack(&player, stack);
+    stack.set_component(DataComponent::Profile, skull_profile_component(&hash)).await;
+    stack.set_custom_name(Some(TextComponent::text(item_name))).await;
+    give_stack(&player, stack).await;
 }
 
 /// Put `stack` into the first free inventory slot; a full inventory discards it (as in Java).
-pub(crate) fn give_stack(player: &Player, stack: ItemStack) {
+pub(crate) async fn give_stack(player: &Player, stack: ItemStack) {
     for slot in 0u8..36 {
         if player.get_inventory_item(slot).is_none() {
-            player.set_inventory_item(slot, Some(stack));
+            player.set_inventory_item(slot, Some(stack)).await;
             return;
         }
     }

@@ -6,11 +6,10 @@
 //! What the platform allows (`.reference/pumpkin-master`, checked for this step):
 //! - `Gui` with `allow_grab_items = allow_put_items = false` is tamper-proof: shift-click, drag,
 //!   number keys, double click and drops never move an item, and the click event still fires.
-//! - A plugin cannot close a window (`player.close_handled_screen` exists only in the v0.2 host
-//!   API). The window is closed on the client with `CCloseContainer` (the vanilla client ignores
-//!   the container id of that packet). The server keeps the screen handler as its current screen
-//!   until the client sends its next close packet (deviation, see `docs/port/plans/05-gui.md`
-//!   report).
+//! - The window is closed with `player.close_inventory` (API v0.2): the server sends the close with
+//!   the real container id and drops its screen handler at once. It runs on the next tick, before
+//!   the click's actions, because the server still works on the clicked window after the click
+//!   handler returns (`pumpkin-core/src/entity/player.rs:7700-7735`).
 //! - `open_gui` while a window is open closes the old one first and fires `InventoryCloseEvent`
 //!   synchronously inside the call, so page changes need no explicit close.
 //! - Bedrock players do not get the menu (`refuse_bedrock`, PARITY D15).
@@ -18,10 +17,8 @@
 use std::collections::HashSet;
 
 use pumpkin_plugin_api::data_components::DataComponent;
-use pumpkin_plugin_api::events::{EventData, EventHandler, EventPriority, InventoryClickEvent, InventoryCloseEvent};
-use pumpkin_plugin_api::events_wit::{InventoryClickEventData, InventoryCloseEventData};
+use pumpkin_plugin_api::events::{EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent};
 use pumpkin_plugin_api::gui::Gui;
-use pumpkin_plugin_api::java_packets::{CCloseContainer, ClientboundPacket};
 use pumpkin_plugin_api::player::Player;
 use pumpkin_plugin_api::text::TextComponent;
 use pumpkin_plugin_api::{Context, ItemStack, Screen, Server};
@@ -62,12 +59,11 @@ pub struct Open {
     proxy: bool,
 }
 
-pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
+pub fn register(context: &Context) {
     // Blocking: the click handler must be able to cancel, and the close handler must run inside
     // `open_gui` (before the new window is registered), not later.
-    context.register_event_handler(Click, EventPriority::Normal, true)?;
-    context.register_event_handler(Close, EventPriority::Normal, true)?;
-    Ok(())
+    context.register_event_handler::<InventoryClickEvent, _>(Click, EventPriority::Normal, true);
+    context.register_event_handler::<InventoryCloseEvent, _>(Close, EventPriority::Normal, true);
 }
 
 /// Plugin unload: forget every open GUI.
@@ -92,12 +88,12 @@ pub fn forget(uuid: Uuid) {
 
 /// `/skins`: the SELECT page (`GUICommand`, spec08 §1.1 steps 2-4; the chat line is an effect of
 /// the command itself).
-pub fn open_menu(server: &Server, uuid: Uuid) {
-    open_page(server, uuid, 0, PageType::Select);
+pub async fn open_menu(server: &Server, uuid: Uuid) {
+    open_page(server, uuid, 0, PageType::Select).await;
 }
 
 /// `adapter.openGUI(player, createGUIPage(getGUIPage(player, page, type)))`.
-pub fn open_page(server: &Server, uuid: Uuid, page: i32, page_type: PageType) {
+pub async fn open_page(server: &Server, uuid: Uuid, page: i32, page_type: PageType) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         debug!("GUI page of {uuid} dropped: the player left");
         return;
@@ -105,13 +101,13 @@ pub fn open_page(server: &Server, uuid: Uuid, page: i32, page_type: PageType) {
     if refuse_bedrock(&player) {
         return;
     }
-    let Some(inv) = build_page(&player, uuid, page, page_type) else {
+    let Some(inv) = build_page(&player, uuid, page, page_type).await else {
         warn!("The skins GUI could not be built: PumpkinSkins is not initialised");
         return;
     };
-    let gui = render(&inv);
+    let gui = render(&inv).await;
     // No lock across the host call: opening over another window fires the close event inside.
-    player.open_gui(gui);
+    player.open_gui(gui).await;
     with_marks(|m| {
         let n = m.gui_opens.entry(uuid).or_insert(0);
         *n = *n % 100 + 1;
@@ -121,7 +117,7 @@ pub fn open_page(server: &Server, uuid: Uuid, page: i32, page_type: PageType) {
 
 /// `openGUI` from the proxy (plan 06 D2): the inventory the proxy built, shown as it is; its clicks
 /// are sent back as `guiActionList`.
-pub fn open_proxy_inventory(server: &Server, uuid: Uuid, inv: SRInventory) {
+pub async fn open_proxy_inventory(server: &Server, uuid: Uuid, inv: SRInventory) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         debug!("proxy GUI of {uuid} dropped: the player left");
         return;
@@ -129,8 +125,8 @@ pub fn open_proxy_inventory(server: &Server, uuid: Uuid, inv: SRInventory) {
     if refuse_bedrock(&player) {
         return;
     }
-    let gui = render(&inv);
-    player.open_gui(gui);
+    let gui = render(&inv).await;
+    player.open_gui(gui).await;
     with_marks(|m| {
         let n = m.gui_opens.entry(uuid).or_insert(0);
         *n = *n % 100 + 1;
@@ -167,11 +163,11 @@ fn refuse_bedrock(player: &Player) -> bool {
 /// The storage layer asks `canSetSkin` per entry while it holds the core lock, and the host must
 /// not be called there: a first pass records which identifiers are asked about, the plugin then
 /// resolves their nodes, and a second pass runs against that snapshot.
-fn build_page(player: &Player, uuid: Uuid, page: i32, page_type: PageType) -> Option<SRInventory> {
+async fn build_page(player: &Player, uuid: Uuid, page: i32, page_type: PageType) -> Option<SRInventory> {
     // Host calls first.
     let name = player.get_name();
-    let undo = player.has_permission(&Perm::SkinUndo.node());
-    let favourite = player.has_permission(&Perm::SkinFavourite.node());
+    let undo = player.has_permission(Perm::SkinUndo.node()).await;
+    let favourite = player.has_permission(Perm::SkinFavourite.node()).await;
     let choice = msg::choose(&Target::Player(player));
     let now = now_secs();
 
@@ -208,7 +204,7 @@ fn build_page(player: &Player, uuid: Uuid, page: i32, page_type: PageType) -> Op
     // Host calls again, no lock held.
     let mut perms = PermSet::new(false);
     for node in nodes {
-        let allowed = player.has_permission(&node);
+        let allowed = player.has_permission(node.clone()).await;
         perms.insert(node, allowed);
     }
 
@@ -256,34 +252,34 @@ fn component(json: &str) -> TextComponent {
 }
 
 /// `BukkitGUI.createItem`.
-fn make_item(item: &GuiItem) -> ItemStack {
+async fn make_item(item: &GuiItem) -> ItemStack {
     let stack = ItemStack::new(item.material.item_key(), 1);
     if let Some(hash) = &item.texture_hash {
-        stack.set_component(DataComponent::Profile, &skull_profile_component(hash));
+        stack.set_component(DataComponent::Profile, skull_profile_component(hash)).await;
     }
-    stack.set_custom_name(Some(component(item.display_name.as_str())));
+    stack.set_custom_name(Some(component(item.display_name.as_str()))).await;
     if !item.lore.is_empty() {
-        stack.set_lore(item.lore.iter().map(|l| component(l.as_str())).collect());
+        stack.set_lore(item.lore.iter().map(|l| component(l.as_str())).collect()).await;
     }
     if item.enchantment_glow {
         // `enchantment_glint_override = true` instead of Bukkit's hidden Lure enchantment.
-        stack.set_component(DataComponent::EnchantmentGlintOverride, &[0x01]);
+        stack.set_component(DataComponent::EnchantmentGlintOverride, vec![0x01]).await;
     }
     stack
 }
 
 /// `BukkitGUI.createGUI`: the chest window of `inv`, locked against every item movement.
-fn render(inv: &SRInventory) -> Gui {
+async fn render(inv: &SRInventory) -> Gui {
     let gui = Gui::new(screen_for(inv.rows), component(inv.title.as_str()));
     // Both flags are copied at open time: set them before `open_gui`.
-    gui.set_allow_grab_items(false);
-    gui.set_allow_put_items(false);
+    gui.set_allow_grab_items(false).await;
+    gui.set_allow_put_items(false).await;
     let size = u32::try_from(inv.size()).unwrap_or(0);
     for (slot, item) in &inv.items {
         if let Ok(slot) = u32::try_from(*slot)
             && slot < size
         {
-            gui.set_item(slot, make_item(item));
+            gui.set_item(slot, make_item(item).await).await;
         }
     }
     gui
@@ -293,20 +289,14 @@ fn render(inv: &SRInventory) -> Gui {
 // Closing
 // ---------------------------------------------------------------------------------------------
 
-/// `player.closeInventory()`: there is no host call for it on API v0.1, so the client is told to
-/// close its window. The client ignores the id; the guess is the plugin's own open counter.
-fn close_gui(player: &Player, uuid: Uuid) {
-    let sync_id = with_marks(|m| {
-        m.guis.remove(&uuid);
-        m.gui_opens.get(&uuid).copied().unwrap_or(1)
-    });
-    if let Some(java) = player.as_java() {
-        java.send_packet(&ClientboundPacket::CCloseContainer(CCloseContainer {
-            sync_id: i32::try_from(sync_id).unwrap_or(1),
-        }));
+/// `player.closeInventory()` (run from the tick, `Later::CloseGui`): only while the window of
+/// this plugin is still the one open (a close event of any window forgets it).
+pub async fn close_now(server: &Server, uuid: Uuid) {
+    if !with_marks(|m| m.guis.remove(&uuid).is_some()) {
+        return;
     }
-    // Without a Java connection there is nothing to send; Bedrock players never get this menu
-    // (`refuse_bedrock`).
+    let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else { return };
+    player.close_inventory().await;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -315,30 +305,34 @@ fn close_gui(player: &Player, uuid: Uuid) {
 
 struct Click;
 impl EventHandler<InventoryClickEvent> for Click {
-    fn handle(&self, _server: Server, mut ev: EventData<InventoryClickEvent>) -> EventData<InventoryClickEvent> {
-        click(&mut ev);
-        ev
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryClickEvent>) {
+        let Ok(mut ev) = event.get() else { return };
+        if click(&mut ev) {
+            let _ = event.set(ev);
+        }
     }
 }
 
 /// `InventoryListener.onInventoryClick` + `BukkitGUIHolder.onClick` (spec08 §5.3).
-fn click(ev: &mut InventoryClickEventData) {
+///
+/// Returns `true` when the event was changed (cancelled) and has to be written back.
+fn click(ev: &mut InventoryClickEvent) -> bool {
     let uuid = to_uuid(ev.player.get_id());
     // Cheap exit for everybody who has no skins GUI open.
     let open = with_marks(|m| m.guis.get(&uuid).map(|o| (o.inv.size(), o.inv.rows, o.proxy)));
-    let Some((size, rows, proxy)) = open else { return };
+    let Some((size, rows, proxy)) = open else { return false };
     if ev.window_type != Some(screen_for(rows)) {
-        return;
+        return false;
     }
     // `ignoreCancelled = true`: another plugin that cancelled first keeps the click.
     if ev.cancelled {
-        return;
+        return false;
     }
     // Every click while the GUI is open is cancelled, in the window or in the player inventory.
     ev.cancelled = true;
-    let Ok(slot) = usize::try_from(ev.raw_slot) else { return };
+    let Ok(slot) = usize::try_from(ev.raw_slot) else { return true };
     if slot >= size {
-        return;
+        return true;
     }
     let kind = raw_click(ev.click_type).event_type();
     let action = with_marks(|m| {
@@ -346,9 +340,12 @@ fn click(ev: &mut InventoryClickEventData) {
             .get(&uuid)
             .and_then(|o| click_action(&o.inv, slot, kind).cloned())
     });
-    let Some(action) = action else { return };
+    let Some(action) = action else { return true };
     // `ActionDataCallback.handle`: the actions run afterwards (Java: on the async pool), the
-    // window closes at once.
+    // window closes first (queued before the actions, so a page opened by them stays open).
+    if action.close_inventory {
+        run_later(1, Later::CloseGui { uuid });
+    }
     if !action.payloads.is_empty() {
         if proxy {
             run_later(1, Later::ProxyGuiActions { uuid, payloads: action.payloads });
@@ -356,9 +353,7 @@ fn click(ev: &mut InventoryClickEventData) {
             run_later(1, Later::GuiActions { uuid, payloads: action.payloads });
         }
     }
-    if action.close_inventory {
-        close_gui(&ev.player, uuid);
-    }
+    true
 }
 
 const fn raw_click(c: pumpkin_plugin_api::common::ClickType) -> RawClick {
@@ -379,15 +374,15 @@ const fn raw_click(c: pumpkin_plugin_api::common::ClickType) -> RawClick {
 
 struct Close;
 impl EventHandler<InventoryCloseEvent> for Close {
-    fn handle(&self, _server: Server, ev: EventData<InventoryCloseEvent>) -> EventData<InventoryCloseEvent> {
+    async fn handle(&self, _server: Server, event: EventRef<'_, InventoryCloseEvent>) {
+        let Ok(ev) = event.get() else { return };
         close_event(&ev);
-        ev
     }
 }
 
 /// Any closed window of a player with a skins GUI means the GUI is gone (a new window of ours is
 /// registered after `open_gui` returns, so it is never removed by the close of the old one).
-fn close_event(ev: &InventoryCloseEventData) {
+fn close_event(ev: &InventoryCloseEvent) {
     let uuid = to_uuid(ev.player.get_id());
     with_marks(|m| m.guis.remove(&uuid));
 }
@@ -398,7 +393,7 @@ fn close_event(ev: &InventoryCloseEventData) {
 
 /// `GUIActionListener.handle(player, payloads)`: in list order. Commands go through the same
 /// dispatcher as typed ones (permission, cooldown, messages).
-pub fn run_actions(server: &Server, uuid: Uuid, payloads: &[GuiActionPayload]) {
+pub async fn run_actions(server: &Server, uuid: Uuid, payloads: &[GuiActionPayload]) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         debug!("GUI actions of {uuid} dropped: the player left");
         return;
@@ -415,11 +410,17 @@ pub fn run_actions(server: &Server, uuid: Uuid, payloads: &[GuiActionPayload]) {
     crate::boot::forward_logs(logs);
     for effect in effects {
         match effect {
-            GuiEffect::OpenPage { page, page_type } => open_page(server, uuid, page, page_type),
+            GuiEffect::OpenPage { page, page_type } => open_page(server, uuid, page, page_type).await,
             GuiEffect::Command { root, line } => {
                 let sender = Sender::Player { uuid, name: name.clone() };
-                let has = |p: Perm| player.has_permission(&p.node());
-                crate::commands::run_line(server, root, &line, &sender, &has);
+                let mut granted = Vec::new();
+                for p in skins_core::commands::perm::ALL {
+                    if player.has_permission(p.node()).await {
+                        granted.push(p);
+                    }
+                }
+                let has = |p: Perm| granted.contains(&p);
+                crate::commands::run_line(server, root, &line, &sender, &has).await;
             }
             GuiEffect::Warn(text) => warn!("{text}"),
         }

@@ -5,12 +5,8 @@
 //! reads the in-memory storage.
 
 use pumpkin_plugin_api::events::{
-    AsyncPlayerPreLoginEvent, EventHandler, EventPriority, PlayerChangedWorldEvent, PlayerJoinEvent,
-    PlayerLeaveEvent, PlayerLoginEvent,
-};
-use pumpkin_plugin_api::events_wit::{
-    AsyncPlayerPreLoginEventData, PlayerChangedWorldEventData, PlayerJoinEventData,
-    PlayerLeaveEventData, PlayerLoginEventData,
+    AsyncPlayerPreLoginEvent, EventHandler, EventPriority, EventRef, PlayerChangedWorldEvent,
+    PlayerJoinEvent, PlayerLeaveEvent, PlayerLoginEvent,
 };
 use pumpkin_plugin_api::{Context, Server};
 use skins_core::platform::{LoginRestart, login_restart, looks_like_bedrock};
@@ -26,16 +22,15 @@ use crate::tick::{Later, now_tick, run_later};
 use crate::util::{to_uuid, value_hash};
 
 /// Register every handler. Blocking handlers are the ones that change the event.
-pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
+pub fn register(context: &Context) {
     // A backend in proxy mode registers no login listener (`SRServerPlugin.startupPlatform`, spec05 §2.5).
     if !crate::state::is_proxy_mode() {
-        context.register_event_handler(PreLogin, EventPriority::Normal, false)?;
-        context.register_event_handler(Login, EventPriority::Normal, false)?;
+        context.register_event_handler::<AsyncPlayerPreLoginEvent, _>(PreLogin, EventPriority::Normal, false);
+        context.register_event_handler::<PlayerLoginEvent, _>(Login, EventPriority::Normal, false);
     }
-    context.register_event_handler(Join, EventPriority::Normal, true)?;
-    context.register_event_handler(Leave, EventPriority::Normal, true)?;
-    context.register_event_handler(ChangedWorld, EventPriority::Normal, false)?;
-    Ok(())
+    context.register_event_handler::<PlayerJoinEvent, _>(Join, EventPriority::Normal, true);
+    context.register_event_handler::<PlayerLeaveEvent, _>(Leave, EventPriority::Normal, true);
+    context.register_event_handler::<PlayerChangedWorldEvent, _>(ChangedWorld, EventPriority::Normal, false);
 }
 
 /// `LoginProfileListenerAdapter.handleLogin` steps 2 and 3 (spec09 §2.1): the offline-mode warning
@@ -70,7 +65,7 @@ fn record_login(uuid: Uuid, no_warning: bool) {
 ///
 /// `online` is `hasOnlineProperties` (E4): a guess from the server's `online_mode` at the
 /// pre-login event, the login profile's `textures` at the login event (PARITY D15).
-fn start_resolution(server: &Server, name: &str, uuid: Uuid, online: bool, is_bedrock: bool) {
+async fn start_resolution(server: &Server, name: &str, uuid: Uuid, online: bool, is_bedrock: bool) {
     // spec09 §2.1 step 1: lazy legacy player migration. Legacy files are found by name; a name
     // that is no plain file name (a Bedrock name in Bedrock offline mode is client-chosen) is
     // not looked up.
@@ -102,38 +97,40 @@ fn start_resolution(server: &Server, name: &str, uuid: Uuid, online: bool, is_be
             name: name.to_string(),
         },
         Machine::Login(Box::new(machine)),
-    );
+    )
+    .await;
 }
 
 struct PreLogin;
 impl EventHandler<AsyncPlayerPreLoginEvent> for PreLogin {
-    fn handle(&self, server: Server, event: AsyncPlayerPreLoginEventData) -> AsyncPlayerPreLoginEventData {
+    async fn handle(&self, server: Server, event: EventRef<'_, AsyncPlayerPreLoginEvent>) {
         let _timer = crate::tick::HandlerTimer::start();
+        let Ok(event) = event.get() else { return };
         match Uuid::parse_str(&event.player_uuid) {
             Ok(uuid) => {
                 // The event has no platform flag and no profile. A uuid that looks like a Bedrock
                 // one is left to the login event, which knows (PARITY D15).
                 if looks_like_bedrock(uuid, &event.player_name) {
                     debug!("pre-login of {}: probably a Bedrock player, decided at login", event.player_name);
-                    return event;
+                    return;
                 }
                 // `hasOnlineProperties` is not known yet: the server's online mode is the guess,
                 // checked against the profile at the login event.
                 let online = server.is_online_mode();
                 if login_gate(uuid, event.cancelled, online, false) {
-                    start_resolution(&server, &event.player_name, uuid, online, false);
+                    start_resolution(&server, &event.player_name, uuid, online, false).await;
                 }
             }
             Err(e) => debug!("pre-login: bad uuid {}: {e}", event.player_uuid),
         }
-        event
     }
 }
 
 struct Login;
 impl EventHandler<PlayerLoginEvent> for Login {
-    fn handle(&self, server: Server, event: PlayerLoginEventData) -> PlayerLoginEventData {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerLoginEvent>) {
         let _timer = crate::tick::HandlerTimer::start();
+        let Ok(event) = event.get() else { return };
         let uuid = to_uuid(event.player.get_id());
         let name = event.player.get_name();
         // PARITY D15: `as_bedrock()`, not "no Java connection" (simulated players have neither).
@@ -157,16 +154,16 @@ impl EventHandler<PlayerLoginEvent> for Login {
                 m.login_ts.remove(&uuid);
             });
             if login_gate(uuid, event.cancelled, online, is_bedrock) {
-                start_resolution(&server, &name, uuid, online, is_bedrock);
+                start_resolution(&server, &name, uuid, online, is_bedrock).await;
             }
         }
-        let Some(phase) = with_marks(|m| m.login.remove(&uuid)) else { return event };
+        let Some(phase) = with_marks(|m| m.login.remove(&uuid)) else { return };
         // A login cancelled by another plugin with `noSkinIfLoginCanceled` does no skin work.
         let skip = event.cancelled
             && with_core(|c| c.cfg.login.no_skin_if_login_canceled).unwrap_or(true);
         if skip {
             debug!("login of {name} was cancelled: no skin work");
-            return event;
+            return;
         }
         let (decision, next) = phase.on_login();
         with_marks(|m| m.login.insert(uuid, next));
@@ -185,14 +182,14 @@ impl EventHandler<PlayerLoginEvent> for Login {
             LoginDecision::Wait => debug!("login of {name}: the skin is still being resolved"),
             LoginDecision::Nothing => {}
         }
-        event
     }
 }
 
 struct Join;
 impl EventHandler<PlayerJoinEvent> for Join {
-    fn handle(&self, _server: Server, mut event: PlayerJoinEventData) -> PlayerJoinEventData {
+    async fn handle(&self, _server: Server, event_ref: EventRef<'_, PlayerJoinEvent>) {
         let _timer = crate::tick::HandlerTimer::start();
+        let Ok(mut event) = event_ref.get() else { return };
         let uuid = to_uuid(event.player.get_id());
         let hide = with_marks(|m| match m.transfers.get(&uuid) {
             Some(mark) if mark.left => {
@@ -202,7 +199,6 @@ impl EventHandler<PlayerJoinEvent> for Join {
             _ => false,
         });
         if hide {
-            event.cancelled = true;
             info!("TRANSFER join message of {} hidden", event.player.get_name());
         }
         // `AdminInfoListenerAdapter.handleConnect` -> `OfflineModeWarningService.handleConnect`
@@ -218,14 +214,18 @@ impl EventHandler<PlayerJoinEvent> for Join {
         if in_limbo || lost {
             run_later(5, Later::LimboRescue { uuid });
         }
-        event
+        if hide {
+            event.cancelled = true;
+            let _ = event_ref.set(event);
+        }
     }
 }
 
 struct Leave;
 impl EventHandler<PlayerLeaveEvent> for Leave {
-    fn handle(&self, _server: Server, mut event: PlayerLeaveEventData) -> PlayerLeaveEventData {
+    async fn handle(&self, _server: Server, event_ref: EventRef<'_, PlayerLeaveEvent>) {
         let _timer = crate::tick::HandlerTimer::start();
+        let Ok(mut event) = event_ref.get() else { return };
         let uuid = to_uuid(event.player.get_id());
         crate::gui::forget(uuid);
         let hide = with_marks(|m| {
@@ -245,18 +245,18 @@ impl EventHandler<PlayerLeaveEvent> for Leave {
             }
         });
         if hide {
-            event.cancelled = true;
             info!("TRANSFER leave message of {} hidden", event.player.get_name());
+            event.cancelled = true;
+            let _ = event_ref.set(event);
         }
-        event
     }
 }
 
 struct ChangedWorld;
 impl EventHandler<PlayerChangedWorldEvent> for ChangedWorld {
-    fn handle(&self, server: Server, event: PlayerChangedWorldEventData) -> PlayerChangedWorldEventData {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerChangedWorldEvent>) {
         let _timer = crate::tick::HandlerTimer::start();
+        let Ok(event) = event.get() else { return };
         apply::on_changed_world(&server, &event.player, &event.to_world);
-        event
     }
 }

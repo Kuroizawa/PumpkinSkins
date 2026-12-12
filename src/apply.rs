@@ -43,13 +43,13 @@ pub fn subscribe(hook: ApplyHook) {
 }
 
 /// Run the listeners over `event` (cancel / replace the property).
-pub fn fire_apply_event(event: &mut SkinApplyEvent<Uuid>) {
+pub async fn fire_apply_event(event: &mut SkinApplyEvent<Uuid>) {
     let hooks: Vec<ApplyHook> = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for hook in hooks {
         hook(event);
     }
     // Other plugins (D1): subscribers of the IPC API.
-    crate::ipc::fire_to_subscribers(event);
+    crate::ipc::fire_to_subscribers(event).await;
 }
 
 /// `name|dimension`: the unique key of a world (the name alone is shared by the default levels).
@@ -93,12 +93,12 @@ pub fn set_property(player: &Player, property: &SkinProperty) {
 /// `SharedSkinApplier.applySkin(player, property)`: event, `set_skin`, sound, refresh.
 ///
 /// `sound` is `true` for the command/API path and `false` for the join path (spec01 fact 12).
-pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bool) {
+pub async fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bool) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         return; // not online (spec09 §3.2)
     };
     let mut event = SkinApplyEvent::new(Some(uuid), property);
-    fire_apply_event(&mut event);
+    fire_apply_event(&mut event).await;
     if event.is_cancelled() {
         info!("APPLY-CANCELLED {uuid}: a SkinApplyEvent listener cancelled the apply");
         return;
@@ -106,7 +106,7 @@ pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bo
     let property = event.property;
     // The dismount protects the round trip; without a Java connection there is none (D15).
     if player.as_java().is_some() {
-        dismount(&player, uuid);
+        dismount(&player, uuid).await;
     }
     set_property(&player, &property);
     info!(
@@ -119,7 +119,7 @@ pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bo
         play_sound(&player);
     }
     drop(player);
-    refresh(server, uuid);
+    refresh(server, uuid).await;
 }
 
 /// `SpigotPassengerUtil` (spec09 §3.7), run before anything else of the apply.
@@ -129,7 +129,7 @@ pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bo
 ///    round trip is over), but only if the vehicle still exists (Java's `vehicle.isValid()`).
 /// 2. `server.dismountPassengersOnSkinUpdate`: everybody riding the player is removed, never
 ///    put back (spec09 Q15).
-fn dismount(player: &Player, uuid: Uuid) {
+async fn dismount(player: &Player, uuid: Uuid) {
     let Some((dismount_player, remount, dismount_passengers)) = with_core(|c| {
         (
             c.cfg.server.dismount_player_on_skin_update,
@@ -146,7 +146,7 @@ fn dismount(player: &Player, uuid: Uuid) {
     if dismount_player && let Some(vehicle) = me.get_vehicle() {
         let vehicle_uuid = to_uuid(vehicle.get_uuid());
         let vehicle_world = world_key(&vehicle.get_world());
-        vehicle.remove_passenger(player.as_entity());
+        vehicle.remove_passenger(player.as_entity()).await;
         debug!("{} left their vehicle {vehicle_uuid}", player.get_name());
         if remount {
             run_later(
@@ -161,13 +161,13 @@ fn dismount(player: &Player, uuid: Uuid) {
             debug!("{} dropped {} passengers", player.get_name(), riders.len());
         }
         for rider in riders {
-            me.remove_passenger(rider);
+            me.remove_passenger(rider).await;
         }
     }
 }
 
 /// `vehicle.addPassenger(player)` after the refresh (spec09 §3.7 step 1, Q15).
-fn remount(server: &Server, uuid: Uuid, vehicle: Uuid, world: &str, tries: u8) {
+async fn remount(server: &Server, uuid: Uuid, vehicle: Uuid, world: &str, tries: u8) {
     // A round trip is still running: the player is parked in the limbo world. Wait (bounded).
     if with_marks(|m| m.trips.contains_key(&uuid)) {
         if tries < 80 {
@@ -193,7 +193,7 @@ fn remount(server: &Server, uuid: Uuid, vehicle: Uuid, world: &str, tries: u8) {
         debug!("{} is not in the world of their vehicle: not remounted", player.get_name());
         return;
     }
-    vehicle_entity.add_passenger(player.as_entity());
+    vehicle_entity.add_passenger(player.as_entity()).await;
     info!("REMOUNT {} onto {vehicle}", player.get_name());
 }
 
@@ -202,7 +202,7 @@ fn remount(server: &Server, uuid: Uuid, vehicle: Uuid, world: &str, tries: u8) {
 /// A Bedrock player is not refreshed (PARITY D15): neither they nor Bedrock viewers can see a
 /// `textures` skin, and the round trip that would refresh Java viewers is untried on a Bedrock
 /// client. Java viewers get the new skin with the next tab entry (join, world change).
-pub fn refresh(server: &Server, uuid: Uuid) {
+pub async fn refresh(server: &Server, uuid: Uuid) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         return;
     };
@@ -214,13 +214,13 @@ pub fn refresh(server: &Server, uuid: Uuid) {
         }
         RefreshPlan::Transfer => {
             drop(player);
-            if !transfer(server, uuid) {
-                start_trip(server, uuid, true);
+            if !transfer(server, uuid).await {
+                start_trip(server, uuid, true).await;
             }
         }
         RefreshPlan::RoundTrip => {
             drop(player);
-            start_trip(server, uuid, true);
+            start_trip(server, uuid, true).await;
         }
     }
 }
@@ -275,7 +275,7 @@ pub fn play_sound(player: &Player) {
 /// because the handshake port is not exposed to plugins. Returns `false` when the player is not
 /// transferred (no usable host, a transfer was done lately): the caller then uses the NOTICE
 /// refresh. Players without a Java connection never get here (`refresh_plan`).
-pub fn transfer(server: &Server, uuid: Uuid) -> bool {
+pub async fn transfer(server: &Server, uuid: Uuid) -> bool {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         return true; // gone: nothing to refresh
     };
@@ -311,7 +311,9 @@ pub fn transfer(server: &Server, uuid: Uuid) -> bool {
         m.transfers_done = m.transfers_done.saturating_add(1);
     });
     info!("TRANSFER {name} -> {host}:{port}");
-    player.transfer(&host, port);
+    if !player.transfer(host.clone(), port).await {
+        warn!("TRANSFER of {name} was not queued by the server");
+    }
     true
 }
 
@@ -320,7 +322,7 @@ pub fn transfer(server: &Server, uuid: Uuid) -> bool {
 // ---------------------------------------------------------------------------------------------
 
 /// Start (or extend) the round trip of `uuid`. `notice` sends the rejoin hint afterwards.
-pub fn start_trip(server: &Server, uuid: Uuid, notice: bool) {
+pub async fn start_trip(server: &Server, uuid: Uuid, notice: bool) {
     // A trip is already running: do one more when it ends (the property may have changed
     // after the viewers received the entry).
     let running = with_marks(|m| {
@@ -355,7 +357,7 @@ pub fn start_trip(server: &Server, uuid: Uuid, notice: bool) {
     let pos = player.get_position();
     let (yaw, pitch) = (player.get_yaw(), player.get_pitch());
     drop(world);
-    hygiene(server, uuid, &key);
+    hygiene(server, uuid, &key).await;
     let Some(limbo_world) = server.get_world_by_name(&limbo) else {
         warn!("Limbo world {limbo} does not exist: the skin of {uuid} is not refreshed for the others");
         return;
@@ -366,12 +368,12 @@ pub fn start_trip(server: &Server, uuid: Uuid, notice: bool) {
     with_marks(|m| m.trips.insert(uuid, trip));
     run_later(TRIP_TIMEOUT_TICKS, Later::TripTimeout { uuid, generation });
     info!("TRIP {} to limbo", player.get_name());
-    player.teleport(LIMBO_POS, Some(0.0), Some(0.0), limbo_world);
+    player.teleport(LIMBO_POS, Some(0.0), Some(0.0), limbo_world).await;
 }
 
 /// Drop stale tab entries of `target` for players in other worlds (feasibility §1.2, §4.1 step 2):
 /// the vanilla client ignores a later ADD for a uuid it still holds.
-fn hygiene(server: &Server, target: Uuid, target_world: &str) {
+async fn hygiene(server: &Server, target: Uuid, target_world: &str) {
     let players = server.get_all_players();
     for viewer in players {
         if to_uuid(viewer.get_id()) == target {
@@ -383,9 +385,10 @@ fn hygiene(server: &Server, target: Uuid, target_world: &str) {
         if world_key(&viewer.get_world()) == target_world {
             continue;
         }
-        java.send_packet(&ClientboundPacket::CRemovePlayerInfo(CRemovePlayerInfo {
+        java.send_packet(ClientboundPacket::CRemovePlayerInfo(CRemovePlayerInfo {
             players: vec![to_wit(target)],
-        }));
+        }))
+        .await;
         debug!("hygiene: CRemovePlayerInfo({target}) to {}", viewer.get_name());
     }
 }
@@ -426,7 +429,7 @@ pub fn on_changed_world(server: &Server, player: &Player, to_world: &World) {
 }
 
 /// Teleport the player of a trip back to the remembered position.
-fn return_to_origin(server: &Server, uuid: Uuid, trip: &Trip) {
+async fn return_to_origin(server: &Server, uuid: Uuid, trip: &Trip) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         return;
     };
@@ -435,29 +438,30 @@ fn return_to_origin(server: &Server, uuid: Uuid, trip: &Trip) {
         warn!("No world to return {} to", player.get_name());
         return;
     };
-    player.teleport(trip.pos, Some(trip.yaw), Some(trip.pitch), world);
+    player.teleport(trip.pos, Some(trip.yaw), Some(trip.pitch), world).await;
 }
 
 /// XP and effects are not resent by the server after a world change (feasibility §3.4).
-fn resend_state(player: &Player) {
+async fn resend_state(player: &Player) {
     let Some(java) = player.as_java() else { return };
-    java.send_packet(&ClientboundPacket::CSetExperience(CSetExperience {
+    java.send_packet(ClientboundPacket::CSetExperience(CSetExperience {
         progress: player.get_experience_progress(),
         level: player.get_experience_level(),
         total_experience: player.get_experience_points(),
-    }));
+    }))
+    .await;
     for effect in player.get_active_effects() {
-        player.add_effect(effect);
+        player.add_effect(effect).await;
     }
 }
 
 /// Run one piece of delayed work.
-pub fn run_job(server: &Server, job: Later) {
+pub async fn run_job(server: &Server, job: Later) {
     match job {
         Later::TripReturn { uuid } => {
             let trip = with_marks(|m| m.trips.get(&uuid).cloned());
             if let Some(trip) = trip {
-                return_to_origin(server, uuid, &trip);
+                return_to_origin(server, uuid, &trip).await;
             }
         }
         Later::TripTimeout { uuid, generation } => {
@@ -470,21 +474,22 @@ pub fn run_job(server: &Server, job: Later) {
                         .get_player_by_uuid(to_wit(uuid))
                         .is_some_and(|p| Some(p.get_world().get_name()) == limbo_name());
                     if in_limbo {
-                        return_to_origin(server, uuid, &trip);
+                        return_to_origin(server, uuid, &trip).await;
                     }
                 }
             }
         }
-        Later::GuiActions { uuid, payloads } => crate::gui::run_actions(server, uuid, &payloads),
-        Later::ProxyGuiActions { uuid, payloads } => crate::proxy::send_gui_actions(server, uuid, &payloads),
-        Later::ProxyApply { uuid, property, ack } => crate::proxy::apply(server, uuid, property, ack),
+        Later::CloseGui { uuid } => crate::gui::close_now(server, uuid).await,
+        Later::GuiActions { uuid, payloads } => crate::gui::run_actions(server, uuid, &payloads).await,
+        Later::ProxyGuiActions { uuid, payloads } => crate::proxy::send_gui_actions(server, uuid, &payloads).await,
+        Later::ProxyApply { uuid, property, ack } => crate::proxy::apply(server, uuid, property, ack).await,
         Later::ProxyGiveSkull { uuid, display_name, texture_hash, tries } => {
-            crate::proxy::give_skull(server, uuid, display_name, texture_hash, tries);
+            crate::proxy::give_skull(server, uuid, display_name, texture_hash, tries).await;
         }
-        Later::ProxyOpenGui { uuid, inv } => crate::gui::open_proxy_inventory(server, uuid, *inv),
+        Later::ProxyOpenGui { uuid, inv } => crate::gui::open_proxy_inventory(server, uuid, *inv).await,
         Later::Resend { uuid } => {
             if let Some(player) = server.get_player_by_uuid(to_wit(uuid)) {
-                resend_state(&player);
+                resend_state(&player).await;
             }
         }
         Later::Notice { uuid } => {
@@ -492,20 +497,20 @@ pub fn run_job(server: &Server, job: Later) {
                 crate::msg::send_extra(&Target::Player(&player), PumpkinMessage::SelfRefreshNotice, &[]);
             }
         }
-        Later::LimboRescue { uuid } => rescue_from_limbo(server, uuid),
-        Later::OfflineWarning { uuid } => offline_warning(server, uuid),
+        Later::LimboRescue { uuid } => rescue_from_limbo(server, uuid).await,
+        Later::OfflineWarning { uuid } => offline_warning(server, uuid).await,
         Later::UpdateCheck => crate::update::scheduled(server),
-        Later::OutdatedNotice { uuid } => crate::update::notify_admin(server, uuid),
-        Later::IpcApply { uuid, property } => crate::ipc::run_apply(server, uuid, property),
+        Later::OutdatedNotice { uuid } => crate::update::notify_admin(server, uuid).await,
+        Later::IpcApply { uuid, property } => crate::ipc::run_apply(server, uuid, property).await,
         Later::IpcResolve { uuid } => crate::ipc::run_resolve(server, uuid),
-        Later::Remount { uuid, vehicle, world, tries } => remount(server, uuid, vehicle, &world, tries),
+        Later::Remount { uuid, vehicle, world, tries } => remount(server, uuid, vehicle, &world, tries).await,
         Later::RetryRefresh { uuid, tries } => {
             let alive = server
                 .get_player_by_uuid(to_wit(uuid))
                 .is_some_and(|p| p.get_health() > 0.0);
             if alive || tries >= 10 {
                 if alive {
-                    start_trip(server, uuid, false);
+                    start_trip(server, uuid, false).await;
                 }
             } else {
                 run_later(20, Later::RetryRefresh { uuid, tries: tries.saturating_add(1) });
@@ -516,7 +521,7 @@ pub fn run_job(server: &Server, job: Later) {
 
 /// A player standing in the limbo world with no trip (relog during a trip, crash): send them
 /// to their remembered position, else the default world spawn (plan D2).
-pub fn rescue_from_limbo(server: &Server, uuid: Uuid) {
+pub async fn rescue_from_limbo(server: &Server, uuid: Uuid) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         return;
     };
@@ -531,7 +536,7 @@ pub fn rescue_from_limbo(server: &Server, uuid: Uuid) {
         && let Some(world) = find_world(server, &lost.origin_world).or_else(|| default_world(server))
     {
         info!("LIMBO {} sent back to their remembered position", player.get_name());
-        player.teleport(lost.pos, Some(lost.yaw), Some(lost.pitch), world);
+        player.teleport(lost.pos, Some(lost.yaw), Some(lost.pitch), world).await;
         return;
     }
     let Some(world) = default_world(server) else {
@@ -544,12 +549,12 @@ pub fn rescue_from_limbo(server: &Server, uuid: Uuid) {
         f64::from(spawn.pos.z) + 0.5,
     );
     info!("LIMBO {} sent to the world spawn", player.get_name());
-    player.teleport(pos, Some(spawn.yaw), Some(spawn.pitch), world);
+    player.teleport(pos, Some(spawn.yaw), Some(spawn.pitch), world).await;
 }
 
 /// `OfflineModeWarningService.handleConnect` (spec09 §1.11), steps 1 to 5 in order. Proxy mode
 /// (step 2) does not exist on Pumpkin (PARITY D12).
-fn offline_warning(server: &Server, uuid: Uuid) {
+async fn offline_warning(server: &Server, uuid: Uuid) {
     if !with_marks(|m| m.pending_warnings.remove(&uuid)) {
         return;
     }

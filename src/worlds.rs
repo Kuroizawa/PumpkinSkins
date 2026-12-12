@@ -29,11 +29,11 @@ const PLATFORM_Y: i32 = 99;
 struct VoidWithPlatform;
 
 impl ChunkGenerator for VoidWithPlatform {
-    fn generate_biomes(&self, chunk: &mut ChunkBuffer) {
+    async fn generate_biomes(&self, chunk: ChunkBuffer) {
         chunk.fill_biome(PluginBiome::Plains);
     }
 
-    fn generate_noise(&self, chunk: &mut ChunkBuffer) {
+    async fn generate_noise(&self, chunk: ChunkBuffer) {
         let state = PLATFORM_STATE.load(Ordering::Relaxed);
         if state == 0 || chunk.x() != 0 || chunk.z() != 0 {
             return;
@@ -45,7 +45,7 @@ impl ChunkGenerator for VoidWithPlatform {
 }
 
 /// Create the limbo world. Returns `true` when it exists afterwards.
-pub fn init(server: &Server, name: &str) -> bool {
+pub async fn init(server: &Server, name: &str) -> bool {
     if name.trim().is_empty() {
         warn!("pumpkin.limboWorld is empty: the other players will not see skin changes immediately");
         return false;
@@ -69,9 +69,9 @@ pub fn init(server: &Server, name: &str) -> bool {
         PLATFORM_STATE.store(u32::from(state), Ordering::Relaxed);
     }
     let generator = GeneratorManager::register(VoidWithPlatform);
-    let world = server.create_world(name, Dimension::Overworld);
+    let world = server.create_world(name.to_string(), Dimension::Overworld).await;
     world.set_chunk_generator(generator);
-    world.set_string(MARK_NS, MARK_KEY, "1");
+    world.set_string(MARK_NS, MARK_KEY, "1").await;
     set_limbo_name(Some(name.to_string()));
     info!("Limbo world '{name}' ready");
     true
@@ -80,7 +80,7 @@ pub fn init(server: &Server, name: &str) -> bool {
 /// Plugin stop (A3): unload the limbo world if (and only if) it carries our marker and nobody is
 /// inside. The host offers no per-world "never save" switch and the plugin has no file access
 /// outside its data folder, so the unload (which saves it a last time) is all that can be done.
-pub fn teardown(server: &Server) {
+pub async fn teardown(server: &Server) {
     let Some(name) = limbo_name() else { return };
     set_limbo_name(None);
     let ours = server
@@ -89,7 +89,7 @@ pub fn teardown(server: &Server) {
     if !ours {
         return;
     }
-    match server.unload_world(&name) {
+    match server.unload_world(name.clone()).await {
         Ok(()) => info!("Limbo world '{name}' unloaded"),
         Err(e) => debug!("Limbo world '{name}' stays loaded: {e}"),
     }

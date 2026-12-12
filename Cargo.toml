@@ -14,11 +14,13 @@ crate-type = ["cdylib"]
 
 [dependencies]
 skins-core = { path = "crates/skins-core" }
-pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.2.2+26.3-26.60" }
+pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.3.0+26.4-26.70" }
+# The same wit-bindgen as the API crate (one async runtime in the component); `async-spawn` runs
+# the HTTP requests after the tick task returned, `macros` generates the wasi:http@0.3.0 imports.
+wit-bindgen = { version = "=0.64.1", default-features = false, features = ["macros", "realloc", "async", "async-spawn", "inter-task-wakeup", "std"] }
 tracing = "0.1"
 url = "2"
 uuid = { version = "1", features = ["serde"] }
-wasi = "0.14"
 
 [profile.release]
 lto = true

@@ -279,7 +279,7 @@ pub fn reload() {
 /// `RecommendationsState.scheduleRecommendations()` at plugin start (spec08 §3.3): the feed
 /// machine runs as a long-lived job (start-up sequence, then a fetch every 6 h). `/sr reload`
 /// does not restart it, as in Java.
-pub fn start_recommendations(server: &pumpkin_plugin_api::Server) {
+pub async fn start_recommendations(server: &pumpkin_plugin_api::Server) {
     if crate::state::with_core(|_| ()).is_none() {
         return;
     }
@@ -289,5 +289,6 @@ pub fn start_recommendations(server: &pumpkin_plugin_api::Server) {
         crate::jobs::Machine::Recs(Box::new(
             skins_core::connections::recommendations::RecommendationsMachine::new(),
         )),
-    );
+    )
+    .await;
 }

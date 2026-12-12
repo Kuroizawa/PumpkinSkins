@@ -10,7 +10,7 @@ use crate::jobs::{Kind, Output};
 use crate::state::with_marks;
 use crate::util::{now_ms, to_wit, value_hash};
 
-pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
+pub async fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
     match (kind, out) {
         (Kind::Login { uuid, name }, Output::Login(result)) => {
             let property = match result {
@@ -22,7 +22,7 @@ pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
                     None
                 }
             };
-            login_resolved(server, uuid, &name, property);
+            login_resolved(server, uuid, &name, property).await;
         }
         (Kind::IpcApply { uuid }, Output::Login(result)) => {
             // `SharedSkinApplier.applySkin(player)`: the result, or EMPTY_SKIN when nothing resolves.
@@ -30,13 +30,13 @@ pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
                 Ok(Some(found)) => found.property,
                 _ => None,
             };
-            apply_skin(server, uuid, property.unwrap_or_else(SkinProperty::empty), true);
+            apply_skin(server, uuid, property.unwrap_or_else(SkinProperty::empty), true).await;
         }
-        (Kind::Command { id }, out) => crate::commands::on_job(server, id, out),
+        (Kind::Command { id }, out) => crate::commands::on_job(server, id, out).await,
         (Kind::DebugRefresh { target }, Output::Update(result)) => match result {
             Ok(Some(property)) => {
                 info!("DEBUG refresh: value={}", value_hash(&property.value));
-                apply_skin(server, target, property, true);
+                apply_skin(server, target, property, true).await;
             }
             Ok(None) => info!("DEBUG refresh: no skin data"),
             Err(e) => info!("DEBUG refresh: failed: {e}"),
@@ -60,7 +60,7 @@ pub fn on_complete(server: &Server, kind: Kind, out: Output, started_ms: i64) {
 }
 
 /// The login resolution of `uuid` finished (E3).
-fn login_resolved(server: &Server, uuid: Uuid, name: &str, property: Option<SkinProperty>) {
+async fn login_resolved(server: &Server, uuid: Uuid, name: &str, property: Option<SkinProperty>) {
     let now = with_marks(|m| {
         let phase = m.login.remove(&uuid)?;
         let (next, now) = phase.on_resolved(property);
@@ -74,7 +74,7 @@ fn login_resolved(server: &Server, uuid: Uuid, name: &str, property: Option<Skin
         Some(Some(property)) => {
             // Join path: no sound (spec01 fact 12).
             if server.get_player_by_uuid(to_wit(uuid)).is_some() {
-                apply_skin(server, uuid, property, false);
+                apply_skin(server, uuid, property, false).await;
             }
         }
     }

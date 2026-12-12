@@ -35,7 +35,7 @@ const LICENSE_TEXT: &str = include_str!("../LICENSE");
 use std::sync::atomic::Ordering;
 
 use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, permissions};
-use tracing::{error, info};
+use tracing::info;
 
 struct PumpkinSkins;
 
@@ -59,7 +59,7 @@ impl Plugin for PumpkinSkins {
         }
     }
 
-    fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         state::state().shutting_down.store(false, Ordering::Relaxed);
         // Spec05 §2 order: data folder -> config -> locales -> storage -> connections. A failing
         // stage logs its error and leaves the plugin half-initialised (spec05 fact 14).
@@ -75,28 +75,24 @@ impl Plugin for PumpkinSkins {
         // Proxy backend mode (spec05 §2.5) is decided before commands and login handlers exist.
         proxy::init(&context);
         let server = context.get_server();
-        boot::start_recommendations(&server);
+        boot::start_recommendations(&server).await;
         update::init(&server);
         let limbo = state::with_core(|c| c.cfg.pumpkin.limbo_world.clone());
         if let Some(name) = limbo {
-            worlds::init(&server, &name);
+            worlds::init(&server, &name).await;
         }
 
-        if let Err(e) = listener::register(&context) {
-            error!("Could not register the event handlers: {e}");
-        }
-        if let Err(e) = gui::register(&context) {
-            error!("Could not register the GUI handlers: {e}");
-        }
-        commands::register(&context);
-        debugcmd::register(&context);
-        tick::start(&context);
+        listener::register(&context);
+        gui::register(&context);
+        commands::register(&context).await;
+        debugcmd::register(&context).await;
+        tick::start();
 
         info!("PumpkinSkins {} enabled", env!("CARGO_PKG_VERSION"));
         Ok(())
     }
 
-    fn handle_ipc_message(
+    async fn handle_ipc_message(
         &self,
         sender: String,
         message: Vec<u8>,
@@ -104,7 +100,7 @@ impl Plugin for PumpkinSkins {
         Ok(ipc::handle(&sender, &message))
     }
 
-    fn on_unload(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_unload(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         state::state().shutting_down.store(true, Ordering::Relaxed);
         tick::stop();
         // Players parked in the limbo world go home first, then the world is unloaded (A3).
@@ -117,11 +113,11 @@ impl Plugin for PumpkinSkins {
             });
             for player in server.get_all_players() {
                 if player.get_world().get_name() == limbo {
-                    apply::rescue_from_limbo(&server, util::to_uuid(player.get_id()));
+                    apply::rescue_from_limbo(&server, util::to_uuid(player.get_id())).await;
                 }
             }
         }
-        worlds::teardown(&server);
+        worlds::teardown(&server).await;
         jobs::shutdown();
         commands::shutdown();
         ipc::shutdown();

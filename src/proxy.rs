@@ -18,8 +18,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pumpkin_plugin_api::data_components::DataComponent;
-use pumpkin_plugin_api::events::{EventHandler, EventPriority, PlayerCustomPayloadEvent};
-use pumpkin_plugin_api::events_wit::PlayerCustomPayloadEventData;
+use pumpkin_plugin_api::events::{EventHandler, EventPriority, EventRef, PlayerCustomPayloadEvent};
 use pumpkin_plugin_api::{Context, ItemStack, Server};
 use skins_core::commands::run::json_to_component;
 use skins_core::commands::skull::skull_profile_component;
@@ -82,18 +81,16 @@ pub fn init(context: &Context) {
         // read any more: only the marker file can still ask for the proxy storage API.
         warn!("{WARN_PROXY_API_NO_DB}");
     }
-    if let Err(e) = context.register_event_handler(Payload, EventPriority::Normal, false) {
-        error!("Could not register the proxy message handler: {e}");
-    }
+    context.register_event_handler::<PlayerCustomPayloadEvent, _>(Payload, EventPriority::Normal, false);
 }
 
 struct Payload;
 impl EventHandler<PlayerCustomPayloadEvent> for Payload {
-    fn handle(&self, _server: Server, event: PlayerCustomPayloadEventData) -> PlayerCustomPayloadEventData {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerCustomPayloadEvent>) {
+        let Ok(event) = event.get() else { return };
         if event.channel == MESSAGE_CHANNEL {
             on_message(to_uuid(event.player.get_id()), &event.data);
         }
-        event
     }
 }
 
@@ -117,10 +114,10 @@ fn on_message(uuid: Uuid, data: &[u8]) {
 }
 
 /// `skinUpdateV2/V3`: apply (through the `SkinApplyEvent`), then answer the ack.
-pub fn apply(server: &Server, uuid: Uuid, property: SkinProperty, ack: Option<Ack>) {
+pub async fn apply(server: &Server, uuid: Uuid, property: SkinProperty, ack: Option<Ack>) {
     // The handle is taken first: while the apply moves the player through the limbo world the lookup by UUID fails.
     let player = server.get_player_by_uuid(to_wit(uuid));
-    crate::apply::apply_skin(server, uuid, property, true);
+    crate::apply::apply_skin(server, uuid, property, true).await;
     let Some(ack) = ack else { return };
     let version = env!("CARGO_PKG_VERSION");
     if ack.proxy_version.eq_ignore_ascii_case(version) {
@@ -130,14 +127,14 @@ pub fn apply(server: &Server, uuid: Uuid, property: SkinProperty, ack: Option<Ac
     }
     let Some(player) = player else { return };
     match encode_ack(ack.id, version) {
-        Ok(bytes) => send(&player, &bytes),
+        Ok(bytes) => send(&player, bytes).await,
         Err(e) => error!("Could not encode the ack: {e}"),
     }
 }
 
 /// `giveSkull`: a player head with the proxy's display name and the texture hash.
 /// While the player is on a skin round trip (limbo) the lookup fails: it is retried for a few seconds.
-pub fn give_skull(server: &Server, uuid: Uuid, display_name: String, texture_hash: String, tries: u8) {
+pub async fn give_skull(server: &Server, uuid: Uuid, display_name: String, texture_hash: String, tries: u8) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         if tries < 20 {
             run_later(5, Later::ProxyGiveSkull { uuid, display_name, texture_hash, tries: tries + 1 });
@@ -146,24 +143,24 @@ pub fn give_skull(server: &Server, uuid: Uuid, display_name: String, texture_has
     };
     let (display_name, texture_hash) = (display_name.as_str(), texture_hash.as_str());
     let stack = ItemStack::new("player_head", 1);
-    stack.set_component(DataComponent::Profile, &skull_profile_component(texture_hash));
-    stack.set_custom_name(Some(to_text_component(&json_to_component(display_name))));
-    crate::commands::give_stack(&player, stack);
+    stack.set_component(DataComponent::Profile, skull_profile_component(texture_hash)).await;
+    stack.set_custom_name(Some(to_text_component(&json_to_component(display_name)))).await;
+    crate::commands::give_stack(&player, stack).await;
 }
 
 /// The actions of a click in a proxy GUI go back to the proxy as `guiActionList`.
-pub fn send_gui_actions(server: &Server, uuid: Uuid, payloads: &[GuiActionPayload]) {
+pub async fn send_gui_actions(server: &Server, uuid: Uuid, payloads: &[GuiActionPayload]) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else { return };
     match encode_gui_action_list(payloads) {
-        Ok(bytes) => send(&player, &bytes),
+        Ok(bytes) => send(&player, bytes).await,
         Err(e) => error!("Could not encode the GUI actions: {e}"),
     }
 }
 
 /// Backend -> proxy: a clientbound plugin message on the player's connection (`WrapperPlayer.sendPluginMessage`).
-fn send(player: &pumpkin_plugin_api::player::Player, bytes: &[u8]) {
+async fn send(player: &pumpkin_plugin_api::player::Player, bytes: Vec<u8>) {
     match player.as_java() {
-        Some(java) => java.send_custom_payload(MESSAGE_CHANNEL, bytes),
+        Some(java) => java.send_custom_payload(MESSAGE_CHANNEL.to_string(), bytes).await,
         // Bedrock players reach a Pumpkin backend on its own Bedrock listener, never through the
         // Java proxy, so the proxy's SkinsRestorer does not know them (PARITY D15).
         None => debug!("No plugin message for {}: no Java connection", player.get_name()),

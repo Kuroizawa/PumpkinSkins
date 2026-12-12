@@ -104,10 +104,10 @@ fn game_op(sender: &str, request: Request) -> Vec<u8> {
 
 /// Offer `event` to every subscriber (insertion order); each may cancel or replace the property.
 /// A failing listener is logged and skipped (spec01 §6.3); a vanished plugin is dropped.
-pub fn fire_to_subscribers(event: &mut SkinApplyEvent<Uuid>) {
+pub async fn fire_to_subscribers(event: &mut SkinApplyEvent<Uuid>) {
     for plugin in subscribers() {
         let message = apply_event_message(event.player, &event.property, event.cancelled);
-        match pumpkin_plugin_api::ipc::send_ipc_message(&plugin, &message) {
+        match pumpkin_plugin_api::ipc::send_ipc_message(plugin.clone(), message).await {
             Ok(Ok(reply)) => {
                 let (cancelled, property) = parse_apply_event_reply(&reply);
                 if cancelled {
@@ -127,8 +127,8 @@ pub fn fire_to_subscribers(event: &mut SkinApplyEvent<Uuid>) {
 }
 
 /// `Later::IpcApply`: apply with the sound, like `SkinApplier.applySkin(player, property)`.
-pub fn run_apply(server: &Server, uuid: Uuid, property: SkinProperty) {
-    crate::apply::apply_skin(server, uuid, property, true);
+pub async fn run_apply(server: &Server, uuid: Uuid, property: SkinProperty) {
+    crate::apply::apply_skin(server, uuid, property, true).await;
 }
 
 /// `Later::IpcResolve`: `applySkin(player)` resolves the skin of the player first.

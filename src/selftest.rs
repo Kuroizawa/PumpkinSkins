@@ -77,7 +77,7 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 }
 
 /// Run the whole selftest.
-pub fn run(server: &Server) {
+pub async fn run(server: &Server) {
     OK.store(0, Ordering::Relaxed);
     FAIL.store(0, Ordering::Relaxed);
     SKIP.store(0, Ordering::Relaxed);
@@ -89,21 +89,21 @@ pub fn run(server: &Server) {
     report("locale_files", locale_files());
     report("message_render", message_render());
     report("sound_key", sound_key());
-    report("apply_event", apply_event());
+    report("apply_event", apply_event().await);
     report("storage_files", storage_files());
     report("storage_write_failure", storage_write_failure());
     report("limbo_world", limbo_world(server));
     report("tick_budget", tick_budget());
     report("permission_table", permission_table());
     report("command_help_renders", command_help_renders());
-    report("sr_reload", sr_reload(server));
+    report("sr_reload", sr_reload(server).await);
     report("gui_page_live", gui_page_live());
     report("gui_page_5000", gui_page_5000());
     report("recommendations_disabled", recommendations_disabled());
     report("recommendations_seeded", recommendations_seeded());
     report("recommendations_live", recommendations_live());
 
-    start_network(server);
+    start_network(server).await;
     finish_one(); // the synchronous part
 }
 
@@ -160,9 +160,9 @@ fn command_help_renders() -> Result<String, String> {
 }
 
 /// `/sr reload` through the real command: the configuration survives a reload.
-fn sr_reload(server: &Server) -> Result<String, String> {
+async fn sr_reload(server: &Server) -> Result<String, String> {
     let before = with_core(|c| c.cfg.commands.skin_change_cooldown).ok_or("not initialised")?;
-    crate::commands::run_console(server, Root::Sr, "reload");
+    crate::commands::run_console(server, Root::Sr, "reload").await;
     let after = with_core(|c| c.cfg.commands.skin_change_cooldown).ok_or("core lost by the reload")?;
     if before == after {
         Ok(format!("skinChangeCooldown={after}"))
@@ -297,17 +297,17 @@ fn test_hook(event: &mut SkinApplyEvent<Uuid>) {
     }
 }
 
-fn apply_event() -> Result<String, String> {
+async fn apply_event() -> Result<String, String> {
     static REGISTERED: AtomicU32 = AtomicU32::new(0);
     if REGISTERED.swap(1, Ordering::Relaxed) == 0 {
         crate::apply::subscribe(test_hook);
     }
     let mut cancelled = SkinApplyEvent::new(Some(Uuid::nil()), SkinProperty::of("cancel-me", ""));
-    crate::apply::fire_apply_event(&mut cancelled);
+    crate::apply::fire_apply_event(&mut cancelled).await;
     let mut replaced = SkinApplyEvent::new(Some(Uuid::nil()), SkinProperty::of("replace-me", ""));
-    crate::apply::fire_apply_event(&mut replaced);
+    crate::apply::fire_apply_event(&mut replaced).await;
     let mut other = SkinApplyEvent::new(Some(Uuid::from_u128(7)), SkinProperty::of("cancel-me", ""));
-    crate::apply::fire_apply_event(&mut other);
+    crate::apply::fire_apply_event(&mut other).await;
     if !cancelled.is_cancelled() || replaced.property.value != "replaced" || other.is_cancelled() {
         return Err("hooks did not cancel/replace as expected".to_string());
     }
@@ -436,7 +436,7 @@ fn tick_budget() -> Result<String, String> {
 // Network checks
 // ---------------------------------------------------------------------------------------------
 
-fn start_network(server: &Server) {
+async fn start_network(server: &Server) {
     let Some((ua, no_conn)) = with_core(|c| (c.user_agent.clone(), c.cfg.advanced.no_connections)) else {
         report("network_setup", Err("PumpkinSkins is not initialised".to_string()));
         return;
@@ -448,7 +448,7 @@ fn start_network(server: &Server) {
         return;
     }
     // The console `/sr status` goes through the real command and the job system.
-    crate::commands::run_console(server, skins_core::commands::Root::Sr, "status");
+    crate::commands::run_console(server, skins_core::commands::Root::Sr, "status").await;
     match build_http_request(false, HttpMethod::Get, "https://api.mojang.com/", &ua, &[], None, 8_000) {
         Ok(req) => {
             PENDING.fetch_add(1, Ordering::Relaxed);

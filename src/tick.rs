@@ -7,8 +7,8 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use pumpkin_plugin_api::scheduler::{self, SchedulerExt};
-use pumpkin_plugin_api::{Context, Server};
+use pumpkin_plugin_api::Server;
+use pumpkin_plugin_api::scheduler;
 use skins_core::storage::CooldownStore;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -58,6 +58,8 @@ pub enum Later {
     UpdateCheck,
     /// The `OUTDATED` message for an admin who joined.
     OutdatedNotice { uuid: Uuid },
+    /// Close the skins window of a player (`player.close_inventory`, after a click).
+    CloseGui { uuid: Uuid },
     /// `openGUI` from the proxy.
     ProxyOpenGui { uuid: Uuid, inv: Box<skins_core::gui::SRInventory> },
 }
@@ -125,8 +127,8 @@ pub fn schedule_cooldown_deletions(list: Vec<(i64, Uuid, String)>) {
 }
 
 /// Start the repeating task.
-pub fn start(context: &Context) {
-    let id = context.schedule_repeating_task(1, 1, on_tick);
+pub fn start() {
+    let id = scheduler::schedule_repeating_task(1, 1, on_tick);
     state().tick_task.store(id, Ordering::Relaxed);
 }
 
@@ -138,7 +140,7 @@ pub fn stop() {
     }
 }
 
-fn on_tick(server: Server) {
+async fn on_tick(server: Server) {
     if state().shutting_down.load(Ordering::Relaxed) {
         return;
     }
@@ -162,13 +164,13 @@ fn on_tick(server: Server) {
         due
     });
     for job in due {
-        crate::apply::run_job(&server, job);
+        crate::apply::run_job(&server, job).await;
     }
 
     // 2. the job driver gets whatever is left of the budget
     let used = start.elapsed();
     let budget = DEFAULT_BUDGET.saturating_sub(used).max(Duration::from_micros(200));
-    crate::jobs::poll_jobs(&server, budget.min(HARD_CAP));
+    crate::jobs::poll_jobs(&server, budget.min(HARD_CAP)).await;
 
     // 3. housekeeping once per second
     if tick % 20 == 0 {

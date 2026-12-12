@@ -126,12 +126,12 @@ pub fn on_result(cause: UpdateCause, out: Output) {
 }
 
 /// `AdminInfoListenerAdapter` (spec09 §2.6): the `OUTDATED` message for admins who join.
-pub fn notify_admin(server: &Server, uuid: uuid::Uuid) {
+pub async fn notify_admin(server: &Server, uuid: uuid::Uuid) {
     if !is_outdated() {
         return;
     }
     let Some(player) = server.get_player_by_uuid(crate::util::to_wit(uuid)) else { return };
-    if player.has_permission(&skins_core::commands::Perm::Sr.node()) {
+    if player.has_permission(skins_core::commands::Perm::Sr.node()).await {
         crate::msg::send(&Target::Player(&player), skins_core::messages::Message::Outdated,
             &[skins_core::messages::Placeholder::parsed("platform", "Pumpkin Server")],
         );

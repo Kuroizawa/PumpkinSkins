@@ -1,0 +1,5 @@
+[toolchain]
+# wasm32-wasip3 (the only target the Pumpkin 0.3.0 host loads) has a prebuilt std from 1.100 on.
+channel = "1.100.1"
+targets = ["wasm32-wasip3"]
+components = ["clippy"]
