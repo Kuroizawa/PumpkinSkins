@@ -1,0 +1,26 @@
+# Plan 07 phase 4 (W6): a click in the skins menu that closes it closes it on the SERVER too
+# (player.close-inventory, API v0.2). On API v0.1 the plugin could only tell the client to close the
+# window and the server kept the menu as the current screen handler until the client's next close
+# packet, so the player's own-inventory clicks right after it were lost
+# (docs/port/findings/gui_stale_close.scn.txt). Now an own-inventory click (window 0) works at once.
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console give {bot} stone 5
+expect_inv stone 10s
+console skinsdebug setraw {bot} eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYTAwMDEifX19
+expect_log "raw skin raw_skinsbot" 10s
+cmd skins
+expect_window "Select a Menu" 10s
+click_window 20
+expect_window "Skins Menu - Page 1" 10s
+click_window 0
+expect_no_window 3s
+expect_chat "Your skin changed." 10s
+click 0 36 0 0
+click 0 37 0 0
+wait 1s
+expect_slot 37 stone 3s
+expect_slot 36 empty 1s
+expect_no_log "ERROR"

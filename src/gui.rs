@@ -290,10 +290,19 @@ async fn render(inv: &SRInventory) -> Gui {
 // Closing
 // ---------------------------------------------------------------------------------------------
 
-/// `player.closeInventory()` (run from the tick, `Later::CloseGui`): only while the window of
-/// this plugin is still the one open (a close event of any window forgets it).
-pub async fn close_now(server: &Server, uuid: Uuid) {
-    if !with_marks(|m| m.guis.remove(&uuid).is_some()) {
+/// `player.closeInventory()` (run from the tick, `Later::CloseGui`), the server-side close of API
+/// v0.2 (`player.wit:1048`): only while the window that was clicked is still the one open. A close
+/// event of any window forgets it, and a menu opened since (`/skins` again, a page opened by
+/// another click) has a newer `gui_opens` count and stays open.
+pub async fn close_now(server: &Server, uuid: Uuid, opens: u32) {
+    let still_open = with_marks(|m| {
+        let same = m.gui_opens.get(&uuid) == Some(&opens) && m.guis.contains_key(&uuid);
+        if same {
+            m.guis.remove(&uuid);
+        }
+        same
+    });
+    if !still_open {
         return;
     }
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else { return };
@@ -345,7 +354,8 @@ fn click(ev: &mut InventoryClickEvent) -> bool {
     // `ActionDataCallback.handle`: the actions run afterwards (Java: on the async pool), the
     // window closes first (queued before the actions, so a page opened by them stays open).
     if action.close_inventory {
-        run_later(1, Later::CloseGui { uuid });
+        let opens = with_marks(|m| m.gui_opens.get(&uuid).copied().unwrap_or(0));
+        run_later(1, Later::CloseGui { uuid, opens });
     }
     if !action.payloads.is_empty() {
         if proxy {

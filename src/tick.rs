@@ -59,7 +59,8 @@ pub enum Later {
     /// The `OUTDATED` message for an admin who joined.
     OutdatedNotice { uuid: Uuid },
     /// Close the skins window of a player (`player.close_inventory`, after a click).
-    CloseGui { uuid: Uuid },
+    /// `opens`: the player's `gui_opens` count when the click was handled.
+    CloseGui { uuid: Uuid, opens: u32 },
     /// `openGUI` from the proxy.
     ProxyOpenGui { uuid: Uuid, inv: Box<skins_core::gui::SRInventory> },
 }

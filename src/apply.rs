@@ -549,7 +549,7 @@ pub async fn run_job(server: &Server, job: Later) {
                 }
             }
         }
-        Later::CloseGui { uuid } => crate::gui::close_now(server, uuid).await,
+        Later::CloseGui { uuid, opens } => crate::gui::close_now(server, uuid, opens).await,
         Later::GuiActions { uuid, payloads } => crate::gui::run_actions(server, uuid, &payloads).await,
         Later::ProxyGuiActions { uuid, payloads } => crate::proxy::send_gui_actions(server, uuid, &payloads).await,
         Later::ProxyApply { uuid, property, ack } => crate::proxy::apply(server, uuid, property, ack).await,
