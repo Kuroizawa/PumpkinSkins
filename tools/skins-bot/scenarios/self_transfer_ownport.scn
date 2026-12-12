@@ -1,0 +1,13 @@
+# Plan 07 phase 4 (W12): pumpkin.transferPort=0 (the default since 1.1.0) transfers to the port this
+# server listens on (server.get-port, API v0.2) instead of a fixed 25565. The harness sets the bot
+# port as transferPort only when a scenario does not set it, so here the plugin has to find it.
+# config: pumpkin.transferPort=0
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+mark
+console skinsdebug setraw {bot} OWNPORTSKINVALUEAA
+expect_log "TRANSFER {bot} -> 127.0.0.1:{port}" 10s
+follow_transfer 10s
+expect_skin {bot} OWNPORTSKINVALUEAA 10s
+expect_no_log "ERROR"

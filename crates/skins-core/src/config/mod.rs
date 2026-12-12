@@ -404,7 +404,7 @@ impl Default for PumpkinConfig {
         Self {
             self_refresh: SelfRefresh::Transfer,
             transfer_host: String::new(),
-            transfer_port: 25565,
+            transfer_port: 0,
             limbo_world: "pumpkinskins_limbo".to_string(),
         }
     }
@@ -1064,7 +1064,7 @@ impl Config {
                     &root,
                     "pumpkin.transferPort",
                     d.pumpkin.transfer_port,
-                    1,
+                    0,
                     65535,
                     &mut report,
                 ),
@@ -1430,7 +1430,7 @@ mod tests {
             .filter(|l| !l.trim_start().starts_with("selfRefresh:"))
             .map(|l| format!("{l}\n"))
             .collect::<String>()
-            .replace("transferPort: 25565", "transferPort: 25600");
+            .replace("transferPort: 0", "transferPort: 25600");
         let (c, _) = Config::parse(&without).expect("parse");
         assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Transfer);
         assert_eq!(c.pumpkin.transfer_port, 25600);
@@ -1503,6 +1503,21 @@ mod tests {
     }
 
     #[test]
+    fn transfer_port_defaults_to_the_servers_own_and_keeps_a_user_value() {
+        let rendered = Config::default().render();
+        assert_eq!(Config::default().pumpkin.transfer_port, 0);
+        assert!(rendered.contains("transferPort: 0\n"));
+        // A 1.0.x file wrote 25565: an explicit port is an override (NAT, proxy) and is kept.
+        let old = rendered.replace("transferPort: 0\n", "transferPort: 25565\n");
+        let (c, report) = Config::parse(&old).expect("parse");
+        assert_eq!(c.pumpkin.transfer_port, 25565);
+        assert!(!report.needs_rewrite);
+        // Below the range: the server's own port.
+        let neg = rendered.replace("transferPort: 0\n", "transferPort: -4\n");
+        assert_eq!(Config::parse(&neg).expect("parse").0.pumpkin.transfer_port, 0);
+    }
+
+    #[test]
     fn corrupt_yaml_returns_error() {
         assert!(Config::parse("messages:\n  locale: [unclosed").is_err());
         assert!(Config::parse("- just\n- a\n- list").is_err());
@@ -1513,7 +1528,7 @@ mod tests {
         let mut yaml = Config::default().render();
         yaml = yaml.replace("skinChangeCooldown: 30", "skinChangeCooldown: -10");
         yaml = yaml.replace("skullGetCooldown: 30", "skullGetCooldown: 2.9");
-        yaml = yaml.replace("transferPort: 25565", "transferPort: 70000");
+        yaml = yaml.replace("transferPort: 0", "transferPort: 70000");
 
         let (cfg, report) = Config::parse(&yaml).expect("valid yaml");
         assert_eq!(cfg.commands.skin_change_cooldown, 0);
@@ -1920,8 +1935,10 @@ dev:
         assert_eq!(report.requested_storage, None);
         assert!(report.needs_rewrite && report.backup_before_rewrite());
         assert_eq!(cfg.pumpkin.self_refresh, SelfRefresh::Notice, "1.0.0 wrote NOTICE; it is kept");
+        assert_eq!(cfg.pumpkin.transfer_port, 25565, "1.0.0 wrote 25565; an explicit port is kept");
         let mut expected = Config::default();
         expected.pumpkin.self_refresh = SelfRefresh::Notice;
+        expected.pumpkin.transfer_port = 25565;
         assert_eq!(cfg, expected);
         let logs = load_notices(&report, true, Some("config.yml.backup-1"));
         assert_eq!(levels(&logs), vec![LogLevel::Warn], "{logs:?}");

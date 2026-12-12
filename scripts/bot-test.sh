@@ -127,14 +127,12 @@ fi
 [ -x "$ROOT/run/pumpkin" ] || { echo "run/pumpkin missing (the Pumpkin 0.3.0+26.4-26.70 release binary, see scripts/dev.sh)"; exit 2; }
 
 # ---------------------------------------------------------------- server dir
-# `# config: dotted.key=value` header lines of a scenario -> the plugin's config.toml (written
-# before the server starts, so the plugin loads it; keys not named keep their defaults).
+# `# config: dotted.key=value` header lines of a scenario -> the plugin's config.yml (written
+# before the server starts, so the plugin loads it; keys not named keep their defaults, so a
+# transfer goes to the server's own port, pumpkin.transferPort 0).
 write_scenario_config() {
   local scn="$1" dir="$OUT/plugins/data/PumpkinSkins" lines
   lines="$(grep -E '^#[[:space:]]*config:' "$scn" | sed -E 's/^#[[:space:]]*config:[[:space:]]*//' || true)"
-  if ! printf '%s\n' "$lines" | grep -q '^pumpkin\.transferPort='; then
-    lines="$(printf 'pumpkin.transferPort=%s\n%s' "$PORT" "$lines")"
-  fi
   mkdir -p "$dir"
   # dotted key -> nested YAML (any depth); the plugin completes every missing key.
   printf '%s\n' "$lines" | awk -F= 'NF>=2 {

@@ -291,6 +291,8 @@ async fn send_self_entry(player: &Player) -> bool {
 
 /// Warned once per run that no transfer host can be determined.
 static WARNED_NO_HOST: AtomicBool = AtomicBool::new(false);
+/// Told once per run that `pumpkin.transferPort` is not the port the server listens on.
+static NOTED_OTHER_PORT: AtomicBool = AtomicBool::new(false);
 
 fn category(name: &str) -> SoundCategory {
     match name.to_ascii_uppercase().as_str() {
@@ -335,8 +337,9 @@ pub fn play_sound(player: &Player) {
 /// `pumpkin.selfRefresh = TRANSFER`: reconnect the player (feasibility §3.2).
 ///
 /// The host is `pumpkin.transferHost`, else the address the client connected with
-/// (`JavaPlayer.get-server-address`, the handshake address); the port is `pumpkin.transferPort`
-/// because the handshake port is not exposed to plugins. Returns `false` when the player is not
+/// (`JavaPlayer.get-server-address`, the handshake address); the port is `pumpkin.transferPort`,
+/// with 0 (the default) the port the server listens on (`server.get-port`, `server.wit:287`; the
+/// handshake port is still not exposed, and `player.get-port` is the client's remote port). Returns `false` when the player is not
 /// transferred (no usable host, a transfer was done lately): the caller then uses the NOTICE
 /// refresh. Players without a Java connection never get here (`refresh_plan`).
 pub async fn transfer(server: &Server, uuid: Uuid) -> bool {
@@ -367,7 +370,19 @@ pub async fn transfer(server: &Server, uuid: Uuid) -> bool {
         }
         return false;
     };
-    let port = u16::try_from(port.clamp(1, 65535)).unwrap_or(25565);
+    let own = server.get_port();
+    let port = match u16::try_from(port) {
+        Ok(0) | Err(_) => own,
+        Ok(port) => port,
+    };
+    // Files written before 1.1.0 hold 25565 (the old default) whether chosen or not: kept, as
+    // the port players may reach the server on, with a hint when it is not the server's own.
+    if port != own && !NOTED_OTHER_PORT.swap(true, Ordering::Relaxed) {
+        info!(
+            "pumpkin.transferPort is {port}, this server listens on {own}: players are transferred to {port}. \
+             Set it to 0 unless players reach the server on {port} (port forwarding, a proxy)."
+        );
+    }
     let name = player.get_name();
     with_marks(|m| {
         m.transfers.insert(uuid, TransferMark::new(tick));

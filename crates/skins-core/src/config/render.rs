@@ -290,8 +290,8 @@ impl Config {
         ]);
         push_str_kv(o, 4, "transferHost", &self.pumpkin.transfer_host);
         push_comments(o, 4, &[
-            "Port for TRANSFER (1-65535). Plugins cannot see the port the player connected to,",
-            "so set it when the server does not listen on 25565.",
+            "Port for TRANSFER. 0: the port this server listens on. Set it (1-65535) only when",
+            "players reach the server on another port (port forwarding, a proxy in front).",
         ]);
         push_int_kv(o, 4, "transferPort", self.pumpkin.transfer_port);
         push_comments(o, 4, &[
