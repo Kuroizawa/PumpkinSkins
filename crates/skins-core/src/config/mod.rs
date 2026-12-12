@@ -59,6 +59,9 @@ impl ProxyMode {
 pub enum SelfRefresh {
     Transfer,
     Notice,
+    /// The round trip plus the player's own tab entry replaced while parked in the limbo world:
+    /// the respawn of the way back shows the new skin without a reconnect (plan 07 W1).
+    Respawn,
 }
 
 impl SelfRefresh {
@@ -67,6 +70,7 @@ impl SelfRefresh {
         match self {
             Self::Transfer => "TRANSFER",
             Self::Notice => "NOTICE",
+            Self::Respawn => "RESPAWN",
         }
     }
 
@@ -76,6 +80,8 @@ impl SelfRefresh {
             Some(Self::Transfer)
         } else if s.eq_ignore_ascii_case("NOTICE") {
             Some(Self::Notice)
+        } else if s.eq_ignore_ascii_case("RESPAWN") {
+            Some(Self::Respawn)
         } else {
             None
         }
@@ -1414,6 +1420,10 @@ mod tests {
         let notice = rendered.replace("selfRefresh: TRANSFER", "selfRefresh: NOTICE");
         let (c, _) = Config::parse(&notice).expect("parse");
         assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Notice);
+        let respawn = rendered.replace("selfRefresh: TRANSFER", "selfRefresh: respawn");
+        let (c, _) = Config::parse(&respawn).expect("parse");
+        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Respawn);
+        assert!(c.render().contains("selfRefresh: RESPAWN"));
         // A file without the key gets the default and the other user values survive.
         let without: String = rendered
             .lines()

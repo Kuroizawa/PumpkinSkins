@@ -281,6 +281,8 @@ impl Config {
             "A player sees their own new skin only after reconnecting.",
             "TRANSFER reconnects them automatically (needs accepts_transfers = true in pumpkin.toml);",
             "NOTICE only tells them to rejoin. Without a usable host TRANSFER falls back to NOTICE.",
+            "RESPAWN (experimental) replaces their own tab entry during the world round trip, so",
+            "they see the new skin without reconnecting; a client not on Minecraft 26.4 gets NOTICE.",
         ]);
         push_str_kv(o, 4, "selfRefresh", self.pumpkin.self_refresh.as_str());
         push_comments(o, 4, &[

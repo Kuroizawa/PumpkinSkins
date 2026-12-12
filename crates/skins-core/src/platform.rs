@@ -59,6 +59,9 @@ pub enum RefreshPlan {
     RoundTrip,
     /// A transfer (player and viewers); the round trip when no transfer can be made.
     Transfer,
+    /// The world round trip, with the player's own tab entry replaced while they are parked in
+    /// the limbo world, so the respawn of the way back shows them the new skin (no notice).
+    RoundTripWithSelf,
 }
 
 /// The refresh for a player whose skin was just set.
@@ -78,6 +81,7 @@ pub fn refresh_plan(has_java_connection: bool, mode: SelfRefresh) -> RefreshPlan
     match mode {
         SelfRefresh::Transfer => RefreshPlan::Transfer,
         SelfRefresh::Notice => RefreshPlan::RoundTrip,
+        SelfRefresh::Respawn => RefreshPlan::RoundTripWithSelf,
     }
 }
 
@@ -155,6 +159,8 @@ mod tests {
         assert_eq!(refresh_plan(false, SelfRefresh::Notice), RefreshPlan::Nothing);
         assert_eq!(refresh_plan(true, SelfRefresh::Transfer), RefreshPlan::Transfer);
         assert_eq!(refresh_plan(true, SelfRefresh::Notice), RefreshPlan::RoundTrip);
+        assert_eq!(refresh_plan(false, SelfRefresh::Respawn), RefreshPlan::Nothing);
+        assert_eq!(refresh_plan(true, SelfRefresh::Respawn), RefreshPlan::RoundTripWithSelf);
     }
 
     #[test]

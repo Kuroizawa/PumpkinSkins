@@ -1,0 +1,34 @@
+# Plan 07 phase 4 (W1): pumpkin.selfRefresh=RESPAWN shows the player their own new skin without a
+# reconnect. The round trip through the limbo world sends the player two Respawn packets (each makes
+# a vanilla client build a new local player from its own tab entry); while the player is parked in
+# limbo the plugin replaces that own entry (REMOVE, then a raw ADD with the new textures), so the
+# Respawn of the way back comes after it. The bot checks that order and content, that the player
+# stays connected and comes back to where they stood, and that nobody is transferred. Whether the
+# client then DRAWS the new skin needs a real client (docs/TESTING.md).
+# The viewer (SkinsBot2, self_respawn.bot2) gets the new skin as with NOTICE.
+# config: pumpkin.selfRefresh=RESPAWN
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 4s
+console tellraw @a "SYNC_A_READY"
+expect_chat "SYNC_B_READY" 30s
+save_pos origin
+mark
+console skinsdebug setraw {bot} RESPAWNSELFVALUEAA
+expect_log "SELF-ENTRY {bot}" 10s
+expect_self_refresh RESPAWNSELFVALUEAA 10s
+expect_log "TRIP {bot} done" 10s
+expect_near $origin 1.5 10s
+expect_connected
+expect_no_chat "Rejoin the server to see the change yourself." 2s
+console skinsdebug info {bot}
+expect_log "transfersDone=0" 5s
+expect_log "selfRefresh=RESPAWN" 5s
+expect_no_log "TRANSFER {bot} ->"
+# a second change: the second value reaches the own entry as well
+mark
+console skinsdebug setraw {bot} RESPAWNSELFVALUEBB
+expect_self_refresh RESPAWNSELFVALUEBB 10s
+expect_log "TRIP {bot} done" 10s
+expect_connected
+expect_no_log "ERROR"

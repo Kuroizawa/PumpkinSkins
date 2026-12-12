@@ -1,0 +1,7 @@
+# The VIEWER (SkinsBot2) of self_respawn.scn: RESPAWN refreshes the others as NOTICE does.
+wait 1s
+mark
+console tellraw @a "SYNC_B_READY"
+expect_chat "SYNC_A_READY" 30s
+expect_skin SkinsBot RESPAWNSELFVALUEAA 15s
+expect_skin SkinsBot RESPAWNSELFVALUEBB 25s

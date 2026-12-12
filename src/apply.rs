@@ -3,14 +3,16 @@
 //! `player.set_skin` is the server-side truth: every tab entry the server builds afterwards
 //! carries the new value. Entries the clients already hold are refreshed by
 //! - a world round trip through the void limbo world (viewers, feasibility §4.1), and
-//! - for the player themself either a transfer (reconnect) or a notice, per
-//!   `pumpkin.selfRefresh` (feasibility §3.2).
+//! - for the player themself a transfer (reconnect), a notice, or (`RESPAWN`, plan 07 W1) their
+//!   own tab entry replaced while parked in the limbo world, per `pumpkin.selfRefresh`
+//!   (feasibility §3.2).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use pumpkin_plugin_api::java_packets::{CRemovePlayerInfo, ClientboundPacket};
-use pumpkin_plugin_api::player::{PlayerSkin, Player};
+use pumpkin_plugin_api::player::{JavaMinecraftVersion, PlayerSkin, Player};
+use pumpkin_plugin_api::wit::pumpkin::plugin::common::GameMode;
 use pumpkin_plugin_api::wit::pumpkin::plugin::sounds::SoundCategory;
 use pumpkin_plugin_api::world::World;
 use pumpkin_plugin_api::Server;
@@ -18,6 +20,7 @@ use skins_core::config::SelfRefresh;
 use skins_core::event::SkinApplyEvent;
 use skins_core::messages::PumpkinMessage;
 use skins_core::model::SkinProperty;
+use skins_core::packets;
 use skins_core::platform::{RefreshPlan, refresh_plan};
 use skins_core::refresh::{TRIP_TIMEOUT_TICKS, TransferMark, Trip, TripAction};
 use skins_core::utils::{parse_sound, sound_to_minecraft_key};
@@ -222,7 +225,68 @@ pub async fn refresh(server: &Server, uuid: Uuid) {
             drop(player);
             start_trip(server, uuid, true).await;
         }
+        RefreshPlan::RoundTripWithSelf => {
+            // The hand-encoded entry follows protocol 778 only: another client version gets the
+            // round trip and the notice, as NOTICE does.
+            let notice = !speaks_self_entry(&player);
+            if notice {
+                debug!("{}: client is not on protocol {}, notice instead of RESPAWN", player.get_name(), packets::PROTOCOL);
+            }
+            drop(player);
+            start_trip(server, uuid, notice).await;
+        }
     }
+}
+
+/// The Java client speaks the protocol of `skins_core::packets` (26.4, protocol 778).
+fn speaks_self_entry(player: &Player) -> bool {
+    player.as_java().is_some_and(|j| j.get_version() == JavaMinecraftVersion::V264)
+}
+
+/// `RESPAWN` (plan 07 W1): replace the player's own tab entry while they are parked in the limbo
+/// world. The client builds a new local player on the Respawn of the way back, and that player
+/// reads its skin from the entry it holds then (the old local player keeps the entry it cached).
+///
+/// v0.2 has no host call for this: `set-skin` only updates the server's fields (`player.wit:1258`),
+/// and the typed `c-player-info-update` can neither carry `textures` (its `add-player` reuses the
+/// attribute `property` record, `java-packets.wit:1778-1781`) nor be sent (no serializer,
+/// `pumpkin-wasm-host/src/generated_packets.rs:1140`). So: a typed REMOVE, then the ADD hand-encoded
+/// with the flags of the server's own join ADD and sent with `send-raw-packet` (`player.wit:1497`);
+/// both go through the connection's one outgoing queue, in this order. The ADD carries no display
+/// name, so a custom tab-list name is set again afterwards.
+async fn send_self_entry(player: &Player) -> bool {
+    if !speaks_self_entry(player) {
+        return false;
+    }
+    let Some(java) = player.as_java() else {
+        return false;
+    };
+    let skin = player.get_skin();
+    let textures = skin.as_ref().map(|s| (s.value.as_str(), s.signature.as_deref()));
+    let game_mode = match player.get_gamemode() {
+        GameMode::Survival => 0,
+        GameMode::Creative => 1,
+        GameMode::Adventure => 2,
+        GameMode::Spectator => 3,
+    };
+    let name = player.get_name();
+    let payload = match packets::player_info_add(to_uuid(player.get_id()), &name, textures, game_mode) {
+        Ok(payload) => payload,
+        Err(e) => {
+            warn!("Cannot encode the tab entry of {name}: {e}");
+            return false;
+        }
+    };
+    java.send_packet(ClientboundPacket::CRemovePlayerInfo(CRemovePlayerInfo {
+        players: vec![player.get_id()],
+    }))
+    .await;
+    java.send_raw_packet(packets::PLAYER_INFO_UPDATE_ID, &payload);
+    if let Some(tab_name) = player.get_tab_list_name() {
+        player.set_tab_list_name(Some(tab_name));
+    }
+    info!("SELF-ENTRY {name}");
+    true
 }
 
 /// Warned once per run that no transfer host can be determined.
@@ -459,6 +523,14 @@ pub async fn run_job(server: &Server, job: Later) {
         Later::TripReturn { uuid } => {
             let trip = with_marks(|m| m.trips.get(&uuid).cloned());
             if let Some(trip) = trip {
+                let respawn = with_core(|c| c.cfg.pumpkin.self_refresh) == Some(SelfRefresh::Respawn);
+                if respawn {
+                    let player = server.get_player_by_uuid(to_wit(uuid));
+                    let in_limbo = player.as_ref().is_some_and(|p| Some(p.get_world().get_name()) == limbo_name());
+                    if let Some(player) = player.filter(|_| in_limbo) {
+                        send_self_entry(&player).await;
+                    }
+                }
                 return_to_origin(server, uuid, &trip).await;
             }
         }
