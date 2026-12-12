@@ -20,8 +20,8 @@ description: Mandatory working rules for porting SkinsRestorer (Java) to the Pum
 ## 2. Order of work for every task
 1. Read: this file, the `pumpkin-plugin-dev` skill (+ its reference files for your topic),
    `PARITY.md`, the feasibility report, the plan, the cited spec sections.
-2. Check every signature you use in `.reference/pumpkin/crates/pumpkin-plugin-api/src` and
-   `.reference/pumpkin/crates/pumpkin-plugin-wit/v0.1/*.wit` (**v0.1 only**). Never invent a
+2. Check every signature you use in `.reference/pumpkin-0.3/crates/pumpkin-plugin-api/src` and
+   `.reference/pumpkin-0.3/crates/pumpkin-plugin-wit/v0.2/*.wit` (**v0.2**, async). Never invent a
    function. If the compiler says a method does not exist, find the real one in the WIT file.
 3. Logic that needs no host call goes into `crates/skins-core` with unit tests (port the Java
    unit tests of the same class when they exist under `.reference/skinsrestorer/**/src/test`).
@@ -41,11 +41,12 @@ description: Mandatory working rules for porting SkinsRestorer (Java) to the Pum
   clippy::indexing_slicing)]`; do not `allow` around it except inside `#[cfg(test)]`.
 - **R2 Host calls can fail and can re-enter.** Never hold a `Mutex` guard across a host call
   (anything on `Server`, `World`, `Player`, `ItemStack`, `Gui`, `Context`, packets, scheduling,
-  **and every `wasi:http` call**). Pattern: lock → copy out → unlock → host call → lock → write
+  **and every `wasi:http` call**), nor across an `.await`. Pattern: lock → copy out → unlock → host call → lock → write
   back. Global state is one `static STATE: OnceLock<…>` with fine-grained `Mutex`es.
-- **R3 Never block.** One global permit serialises every v0.1 plugin call on the server: a
-  handler that waits (HTTP `block()`, blocking read, sleep, busy loop) stalls the whole server.
-  All network I/O is "start, return, poll" from the single repeating task (feasibility §6.3).
+- **R3 Never block.** One global permit serialises every plugin call on the server and is held
+  across awaits (API v0.2): a handler that waits (an awaited HTTP request, blocking read, sleep,
+  busy loop) stalls the whole server. All network I/O is "start, return, poll": `src/http.rs`
+  starts a spawned future, the single repeating task polls its result.
   File I/O is small and cached in memory.
 - **R4 Budget everything.** No handler or task does unbounded work; loops over files, players or
   jobs are sliced with an operation count and a time check.
@@ -62,7 +63,7 @@ description: Mandatory working rules for porting SkinsRestorer (Java) to the Pum
 - **R9 Secrets.** The MineSkin API key and database passwords are never logged and never sent
   anywhere but to the service they belong to.
 - **R10 Stay inside your task.** No unrelated refactors; no new dependencies beyond the ones the
-  plan names (every dependency must build for `wasm32-wasip2` and be GPL-3.0 compatible).
+  plan names (every dependency must build for `wasm32-wasip3` and be GPL-3.0 compatible).
 - **R11 Never kill processes by name** (`pkill pumpkin` would take down other servers); track
   PIDs. The `pumpkin` binary starts a server on any flag, including `--help`.
 - **R12 No files under `/tmp`.**
