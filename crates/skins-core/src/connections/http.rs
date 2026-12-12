@@ -28,10 +28,11 @@ pub const CONTENT_TYPE_JSON: &str = "application/json";
 /// Platform identifier embedded in the plugin `User-Agent` header (spec03 §1, Plan C1).
 pub const PLUGIN_PLATFORM: &str = "PUMPKIN";
 
-/// Format the plugin `User-Agent` string: `"SkinsRestorer/<version> (PUMPKIN)"`.
+/// Format the plugin `User-Agent` string: `"PumpkinSkins/<version> (PUMPKIN)"`. Java sends
+/// `SkinsRestorer/<version> (<platform>)`; the port names itself so the services can tell it apart.
 #[must_use]
 pub fn plugin_user_agent(version: &str) -> String {
-    format!("SkinsRestorer/{version} ({PLUGIN_PLATFORM})")
+    format!("PumpkinSkins/{version} ({PLUGIN_PLATFORM})")
 }
 
 /// HTTP request method (`HttpClient.HttpMethod`).
@@ -262,7 +263,7 @@ mod tests {
     #[test]
     fn get_request_omits_content_type_and_plugin_ua_matches_format() {
         let ua = plugin_user_agent("15.12.7");
-        assert_eq!(ua, "SkinsRestorer/15.12.7 (PUMPKIN)");
+        assert_eq!(ua, "PumpkinSkins/15.12.7 (PUMPKIN)");
         let req = build_http_request(
             false,
             HttpMethod::Get,
@@ -274,7 +275,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(req.header("Content-Type"), None);
-        assert_eq!(req.header("User-Agent"), Some("SkinsRestorer/15.12.7 (PUMPKIN)"));
+        assert_eq!(req.header("User-Agent"), Some("PumpkinSkins/15.12.7 (PUMPKIN)"));
     }
 
     #[test]

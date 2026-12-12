@@ -9,18 +9,19 @@ use serde::Deserialize;
 use crate::connections::http::{HttpMethod, HttpRequest, HttpResponse, build_http_request};
 use crate::error::SkinsError;
 
-/// `UpdateCheckerGitHub.java:47`.
-pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/SkinsRestorer/SkinsRestorer/releases/latest";
+/// The releases of this port (Java asks the SkinsRestorer repository, `UpdateCheckerGitHub.java:47`;
+/// its version numbers and downloads are not this plugin's).
+pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/Kuroizawa/PumpkinSkins/releases/latest";
 /// `UpdateCheckerGitHub.java:48`.
-pub const JAR_ASSET_NAME: &str = "SkinsRestorer.jar";
+pub const JAR_ASSET_NAME: &str = "pumpkin_skins.wasm";
 /// `UpdateCheckerGitHub.java:66-116`: the request timeout.
 pub const UPDATE_TIMEOUT_MS: u32 = 90_000;
-/// `SRHelpers.DOWNLOAD_URL`.
-pub const DOWNLOAD_URL: &str = "https://modrinth.com/plugin/skinsrestorer";
+/// Where a release of this port is downloaded (`<url>/tag/<version>`).
+pub const DOWNLOAD_URL: &str = "https://github.com/Kuroizawa/PumpkinSkins/releases";
 /// Warning when the request fails (`UpdateCheckerGitHub.java`, spec09 §1.8.3 step 6).
-pub const WARN_RELEASE_FAILED: &str = "Failed to get release info from api.github.com. \n If this message is repeated a lot, please see https://skinsrestorer.net/firewall";
+pub const WARN_RELEASE_FAILED: &str = "Failed to get release info from api.github.com. \n If this message is repeated a lot, check that the server can reach api.github.com";
 /// Info when the data folder holds `noautoupdate.txt` (or the legacy `noupdate.txt`).
-pub const INFO_AUTO_UPDATER_DISABLED: &str = "Auto updater was manually disabled. This is not recommended, as it will prevent the plugin from updating automatically. See why at: https://skinsrestorer.net/docs/configuration/auto-update";
+pub const INFO_AUTO_UPDATER_DISABLED: &str = "The update check is switched off by noautoupdate.txt in the data folder. New PumpkinSkins releases will not be announced.";
 
 /// Why a check runs (`UpdateCause`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +107,7 @@ fn header(proxy_mode: bool) -> Vec<String> {
     vec![
         "----------------------------------------------".to_string(),
         "    +===================+".to_string(),
-        "    |   SkinsRestorer   |".to_string(),
+        "    |   PumpkinSkins    |".to_string(),
         "    |-------------------|".to_string(),
         format!("    |{mode}  |"),
         "    +===================+".to_string(),
@@ -117,8 +118,7 @@ fn header(proxy_mode: bool) -> Vec<String> {
 fn footer() -> Vec<String> {
     vec![
         "----------------------------------------------".to_string(),
-        "Do you have issues? Read our troubleshooting guide: https://skinsrestorer.net/docs/troubleshooting".to_string(),
-        "Want to support SkinsRestorer or receive priority support? Become a supporter: https://skinsrestorer.net/pricing".to_string(),
+        "PumpkinSkins is a port of SkinsRestorer to Pumpkin. Report problems with it here: https://github.com/Kuroizawa/PumpkinSkins/issues".to_string(),
     ]
 }
 
@@ -129,7 +129,7 @@ pub fn up_to_date_banner(cause: UpdateCause, version: &str, commit: &str, proxy_
     lines.push(format!("    Version: {version}"));
     lines.push(format!("    Commit: {commit}"));
     lines.push(if cause == UpdateCause::NetworkDisabled {
-        "    Network connections are disabled in the SkinsRestorer config (advanced.noConnections), we will not check for updates.".to_string()
+        "    Network connections are disabled in the PumpkinSkins config (advanced.noConnections), we will not check for updates.".to_string()
     } else if updater_disabled {
         "    The updater is disabled using noautoupdate.txt".to_string()
     } else {
@@ -143,13 +143,13 @@ pub fn up_to_date_banner(cause: UpdateCause, version: &str, commit: &str, proxy_
 #[must_use]
 pub fn update_available_banner(first: bool, new_version: &str, version: &str, commit: &str, proxy_mode: bool) -> Vec<String> {
     if !first {
-        return vec![format!("A new version of SkinsRestorer ({new_version}) is available: {DOWNLOAD_URL}/version/{new_version}")];
+        return vec![format!("A new version of PumpkinSkins ({new_version}) is available: {DOWNLOAD_URL}/tag/{new_version}")];
     }
     let mut lines = header(proxy_mode);
     lines.push(format!("    Version: {version}"));
     lines.push(format!("    Commit: {commit}"));
     lines.push(format!("    A new version ({new_version}) is available!"));
-    lines.push(format!("    {DOWNLOAD_URL}/version/{new_version}"));
+    lines.push(format!("    {DOWNLOAD_URL}/tag/{new_version}"));
     lines.extend(footer());
     lines
 }
@@ -184,7 +184,7 @@ mod tests {
             Err("No jar asset found in release".to_string())
         );
         assert_eq!(
-            parse_release(&resp(200, r#"{"tag_name":"15.0.0","name":"n","assets":[{"name":"SkinsRestorer.jar","id":1}]}"#)),
+            parse_release(&resp(200, r#"{"tag_name":"15.0.0","name":"n","assets":[{"name":"pumpkin_skins.wasm","id":1}]}"#)),
             Ok("15.0.0".to_string())
         );
         assert!(parse_release(&resp(200, "nope")).is_err());

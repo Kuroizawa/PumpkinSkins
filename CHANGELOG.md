@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.1
+
+- The update check asked the SkinsRestorer repository and announced SkinsRestorer's version numbers and download
+  page. It now reads the releases of PumpkinSkins, and the banner, the `OUTDATED` message and the links name this
+  plugin.
+- The log banner and the header of `config.yml` no longer send admins to SkinsRestorer's support channels or
+  supporter page; problems with the port are reported in this repository.
+- Requests identify themselves as `PumpkinSkins/<version> (PUMPKIN)`.
+- The GPL-3.0 text is carried in the plugin file and written to `plugins/data/PumpkinSkins/LICENSE.txt` at start.
+- README: a table of every host the plugin contacts and what `/sr dump` uploads.
+
 ## 1.0.0
 
 First release: a port of SkinsRestorer 15 to Pumpkin MC (plugin API v0.1).

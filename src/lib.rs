@@ -29,6 +29,9 @@ mod tick;
 mod util;
 mod worlds;
 
+/// The GPL-3.0 text, carried in the binary.
+const LICENSE_TEXT: &str = include_str!("../LICENSE");
+
 use std::sync::atomic::Ordering;
 
 use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, permissions};
@@ -63,6 +66,13 @@ impl Plugin for PumpkinSkins {
         // Spec05 §2 order: data folder -> config -> locales -> storage -> connections. A failing
         // stage logs its error and leaves the plugin half-initialised (spec05 fact 14).
         boot::boot(&context.get_data_folder());
+        // The licence travels inside the module and is written next to the config (GPL-3.0 §4, §6).
+        let licence = std::path::Path::new(&context.get_data_folder()).join("LICENSE.txt");
+        if !licence.exists()
+            && let Err(e) = std::fs::write(&licence, LICENSE_TEXT)
+        {
+            tracing::debug!("Could not write LICENSE.txt: {e}");
+        }
 
         // Proxy backend mode (spec05 §2.5) is decided before commands and login handlers exist.
         proxy::init(&context);

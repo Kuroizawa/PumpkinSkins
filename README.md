@@ -5,7 +5,7 @@ written in Rust and compiled to WebAssembly (`wasm32-wasip2`). It is a port of
 [SkinsRestorer](https://github.com/SkinsRestorer/SkinsRestorer): the same commands, permissions,
 messages, config keys, storage formats and lookup chains, on a platform with a smaller API.
 
-Version 1.0.0. Target: Pumpkin master (plugin API v0.1).
+Version 1.0.1. Target: Pumpkin master (plugin API v0.1).
 
 ## Install
 
@@ -89,12 +89,29 @@ FILE is used.
 
 Over Pumpkin IPC with JSON requests: see `docs/API.md` and `examples/skins-api-consumer`.
 
+## Network connections
+
+The plugin talks to these hosts, and to no others:
+
+| When | Host | What is sent |
+|---|---|---|
+| Skin lookups (join, `/skin`, `/skull`) | `api.minecraftservices.com`, `api.mojang.com`, `sessionserver.mojang.com`, `account.ely.by`, `skinsystem.ely.by`, `eclipse.skinsrestorer.net` | the player name or UUID that is looked up |
+| `/skin url`, `/skull url`, custom skins from an image | `api.mineskin.org`, `axolotl.skinsrestorer.net` | the image URL the player gave |
+| Recommended skins in `/skins` | `cool-skins.skinsrestorer.net` | nothing (a list is downloaded) |
+| Update check at start and every 1-4 hours | `api.github.com` (this repository's latest release) | nothing |
+| **Only when an admin runs `/sr dump`** | `bytebin.lucko.me` | a support report: plugin version and build, storage type, proxy mode, the plugin config with secrets redacted, the Pumpkin version, and the operating system's name, version and architecture. It is uploaded as a paste that anyone with the link can read. |
+
+The `eclipse`, `axolotl` and `cool-skins` hosts are services run by the SkinsRestorer project, the
+same ones SkinsRestorer itself uses. Requests carry the user agent `PumpkinSkins/<version> (PUMPKIN)`.
+`advanced.noConnections: true` stops every connection; an empty file `noautoupdate.txt` in the data
+folder stops only the update check.
+
 ## Limitations
 
 - Seeing your own new skin needs a reconnect on plugin API v0.1: by default (`pumpkin.selfRefresh: TRANSFER`) the plugin transfers the player to the address they connected with (port `pumpkin.transferPort`, default 25565; needs `accepts_transfers = true`); `NOTICE` only asks them to rejoin.
 - Bedrock players: only an explicitly stored skin is applied, no lookups (Floodgate rule).
 - Proxy backend mode (a Pumpkin server behind a proxy that runs SkinsRestorer, `sr:messagechannel`) is implemented, but `server.proxyMode.detection: AUTO` cannot ask the host whether it is behind a proxy: set `ENABLED` there.
-- The update check runs as in SkinsRestorer (banner in the log, `OUTDATED` message for admins) but there is no auto-updater; no bStats, no MySQL/PostgreSQL.
+- The update check looks at the releases of this repository (banner in the log, `OUTDATED` message for admins); there is no auto-updater. No bStats, no MySQL/PostgreSQL.
 - The void limbo world used for refreshing leaves a few hundred KB of region files once visited.
 
 All deviations with proof: `docs/port/PARITY.md`. Manual checks that need a real client:

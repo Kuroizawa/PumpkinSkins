@@ -20,14 +20,11 @@ impl Config {
         push_banner(&mut out, "#      SkinsRestorer config      #");
         push_banner(&mut out, "##################################");
         out.push('\n');
-        push_comment(&mut out, 0, "Thank you for using SkinsRestorer.");
+        push_comment(&mut out, 0, "Thank you for using PumpkinSkins, a port of SkinsRestorer to Pumpkin.");
+        push_comment(&mut out, 0, "The options work as in SkinsRestorer, so its guides below apply here too.");
         out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "Read the installation guide before you request support:",
-        );
-        push_comment(&mut out, 0, "https://skinsrestorer.net/docs/installation");
+        push_comment(&mut out, 0, "Problems with PumpkinSkins are reported here, not to the SkinsRestorer team:");
+        push_comment(&mut out, 0, "https://github.com/Kuroizawa/PumpkinSkins/issues");
         out.push('\n');
         push_comment(&mut out, 0, "Configuration guides:");
         push_comment(
@@ -55,11 +52,6 @@ impl Config {
             &mut out,
             0,
             "https://skinsrestorer.net/docs/troubleshooting",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "For more support, join the Discord server: https://skinsrestorer.net/discord",
         );
         out.push('\n');
         push_comment(
@@ -1266,15 +1258,9 @@ impl Config {
         );
         push_comment(&mut out, 0, "");
         push_banner(&mut out, "# Useful Links #");
-        push_comment(&mut out, 0, "Website: https://skinsrestorer.net");
-        push_comment(&mut out, 0, "Docs: https://skinsrestorer.net/docs");
-        push_comment(&mut out, 0, "Spigot: https://skinsrestorer.net/spigot");
-        push_comment(
-            &mut out,
-            0,
-            "GitHub: https://github.com/SkinsRestorer/SkinsRestorer",
-        );
-        push_comment(&mut out, 0, "Discord: https://skinsrestorer.net/discord");
+        push_comment(&mut out, 0, "PumpkinSkins (source, releases, issues): https://github.com/Kuroizawa/PumpkinSkins");
+        push_comment(&mut out, 0, "SkinsRestorer, the plugin this is a port of: https://skinsrestorer.net");
+        push_comment(&mut out, 0, "SkinsRestorer docs (same options): https://skinsrestorer.net/docs");
 
         out
     }
