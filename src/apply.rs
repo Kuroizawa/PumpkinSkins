@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use pumpkin_plugin_api::java_packets::{CRemovePlayerInfo, CSetExperience, ClientboundPacket};
+use pumpkin_plugin_api::java_packets::{CRemovePlayerInfo, ClientboundPacket};
 use pumpkin_plugin_api::player::{PlayerSkin, Player};
 use pumpkin_plugin_api::wit::pumpkin::plugin::sounds::SoundCategory;
 use pumpkin_plugin_api::world::World;
@@ -441,15 +441,13 @@ async fn return_to_origin(server: &Server, uuid: Uuid, trip: &Trip) {
     player.teleport(trip.pos, Some(trip.yaw), Some(trip.pitch), world).await;
 }
 
-/// XP and effects are not resent by the server after a world change (feasibility §3.4).
+/// XP and effects are not resent by the server after a world change (feasibility §3.4; still so
+/// on 0.3.0: `teleport_world` sends abilities, held slot and health only,
+/// `pumpkin-core/src/entity/player.rs:5290-5320`). Both go through host calls: setting the XP
+/// points to their own value makes the server send the XP bar again (`Player::set_experience`
+/// resets `last_sent_xp`, `player.rs:6880-6898`), and re-adding an effect sends it.
 async fn resend_state(player: &Player) {
-    let Some(java) = player.as_java() else { return };
-    java.send_packet(ClientboundPacket::CSetExperience(CSetExperience {
-        progress: player.get_experience_progress(),
-        level: player.get_experience_level(),
-        total_experience: player.get_experience_points(),
-    }))
-    .await;
+    player.set_experience_points(player.get_experience_points()).await;
     for effect in player.get_active_effects() {
         player.add_effect(effect).await;
     }

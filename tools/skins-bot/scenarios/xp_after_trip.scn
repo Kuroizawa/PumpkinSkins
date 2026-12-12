@@ -1,0 +1,15 @@
+# Plan 07 phase 4 (W4): the round trip through the limbo world does not make the server resend the
+# XP bar; the plugin asks the host to (player.set-experience-points with the own value), no longer a
+# hand-built Set Experience packet. The bar must arrive again after the trip, with the same level.
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console experience add {bot} 7 levels
+expect_xp 7 5s
+mark
+console skinsdebug setraw {bot} XPTRIPVALUEAAAA
+expect_log "TRIP {bot} done" 10s
+expect_xp 7 5s
+expect_chat "Rejoin the server to see the change yourself." 10s
+expect_no_log "ERROR"
