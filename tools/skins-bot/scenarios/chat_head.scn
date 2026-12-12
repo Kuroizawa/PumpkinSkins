@@ -1,0 +1,21 @@
+# Plan 07 phase 4 (W11): advanced.playerHeadChatObjects=true puts the skin's head into the chat
+# messages that have <skin_head> (here "Your skin changed."): vanilla's `object` component with a
+# `player` profile holding only the textures property, as the Java plugin builds it. API v0.1 had
+# no way to send it; v0.2 takes it through text-component.from-json. The bot shows a head as
+# " [head:<value> signed=<bool>]" after the message text (whose own last character is a space). Whether the client DRAWS the head needs a
+# real client (docs/TESTING.md). With the option off (default) no head is sent.
+# config: advanced.playerHeadChatObjects=true
+# config: pumpkin.selfRefresh=NOTICE
+# stub: on
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console op {bot}
+wait 1s
+cmd skin url https://example.com/head.png
+expect_chat "Your skin changed.  [head:eyJ0ZXh0dXJlcyI6" 15s
+console sr createcustom headless https://example.com/headless.png
+expect_log "The skin headless was created." 15s
+cmd skin set headless
+expect_chat "signed=true]" 15s
+expect_no_log "ERROR"

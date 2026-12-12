@@ -52,7 +52,7 @@ plus one judgement call (marked). Readers are given as files under `crates/skins
 | `advanced.enablePaperJoinListener` | Java only | never read (the login hook is always the pre-login + login events) | removed |
 | `advanced.teleportRefresh` | Java only | never read (the refresh is always the limbo round trip) | removed |
 | `advanced.noConnections` | works | every connection path (`connections/http.rs`, `src/jobs.rs`, `src/update.rs`, ...) | kept |
-| `advanced.playerHeadChatObjects` | no effect today (**judgement call, kept**) | `commands/run.rs` builds the head component, but `src/text.rs` renders it as nothing: the v0.1 text API has no object component. It takes effect as soon as the text conversion can show heads, so it stays, with a comment that says so | kept |
+| `advanced.playerHeadChatObjects` | works (since 1.1.0) | `commands/run.rs` builds the head component, `src/text.rs` sends it through `text-component.from-json` as vanilla's `player` object (API v0.2). Clients before 26.1, admitted by a version plugin, get the word `player_sprite` from Pumpkin instead; the comment says so | kept |
 | `dev.debug` | works (narrower than Java) | `commands/run.rs`: `/sr status` also lists the successful checks. Java's extra debug logging is the host's log level here; the comment says what it does on Pumpkin | kept |
 | `pumpkin.selfRefresh`, `transferHost`, `transferPort`, `limboWorld` | works | `src/apply.rs`, `src/lib.rs`, `src/worlds.rs` | kept |
 

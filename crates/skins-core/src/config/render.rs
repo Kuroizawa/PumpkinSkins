@@ -259,8 +259,8 @@ impl Config {
         ]);
         push_bool_kv(o, 4, "noConnections", self.advanced.no_connections);
         push_comments(o, 4, &[
-            "Shows the skin's head in chat messages. Pumpkin's plugin text API cannot show heads yet,",
-            "so for now this has no visible effect.",
+            "Shows the skin's head in chat messages (<skin_head>). Clients before Minecraft 26.1,",
+            "admitted by a version plugin, see the word player_sprite there instead.",
         ]);
         push_bool_kv(o, 4, "playerHeadChatObjects", self.advanced.player_head_chat_objects);
 

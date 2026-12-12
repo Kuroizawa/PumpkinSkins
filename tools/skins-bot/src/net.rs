@@ -111,6 +111,29 @@ fn first_color(c: &pumpkin_util::text::TextComponent) -> Option<String> {
     walk(&c.0)
 }
 
+/// The player heads (`object` components with a `player` profile) of a text component, as
+/// ` [head:<textures value> signed=<bool>]` markers appended to the chat text (plan 07 W11).
+fn head_markers(c: &pumpkin_util::text::TextComponent) -> String {
+    fn walk(b: &pumpkin_util::text::TextComponentBase, out: &mut String) {
+        if let pumpkin_util::text::TextContent::PlayerSprite { profile, .. } = &*b.content {
+            let prop = profile
+                .0
+                .get_list("properties")
+                .and_then(|l| l.iter().find_map(pumpkin_nbt::tag::NbtTag::extract_compound))
+                .filter(|p| p.get_string("name") == Some("textures"));
+            let value = prop.and_then(|p| p.get_string("value")).unwrap_or("");
+            let signed = prop.is_some_and(|p| p.get_string("signature").is_some());
+            out.push_str(&format!(" [head:{value} signed={signed}]"));
+        }
+        for child in &b.extra {
+            walk(child, out);
+        }
+    }
+    let mut out = String::new();
+    walk(&c.0, &mut out);
+    out
+}
+
 impl ItemInfo {
     fn from_stack(stack: &ItemStack) -> Option<Self> {
         if stack.is_empty() {
@@ -1057,7 +1080,8 @@ async fn reader_loop(
                 } else {
                     "chat"
                 };
-                let text = comp.get_text();
+                let heads = head_markers(&comp);
+                let text = comp.get_text() + &heads;
                 tr.log(&format!("<< {kind}: {text}"));
                 lock(&state).messages.push(Message { kind, text });
             } else if id == id_custom_payload {

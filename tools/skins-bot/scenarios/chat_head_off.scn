@@ -1,0 +1,13 @@
+# Plan 07 phase 4 (W11), the default: advanced.playerHeadChatObjects=false sends no head object
+# (the bot would show it as " [head:...]" after the message text).
+# config: pumpkin.selfRefresh=NOTICE
+# stub: on
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+console op {bot}
+wait 1s
+cmd skin url https://example.com/head.png
+expect_chat "Your skin changed." 15s
+expect_no_chat "[head:" 2s
+expect_no_log "ERROR"

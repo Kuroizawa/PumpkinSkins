@@ -319,6 +319,21 @@ impl Component {
         }
     }
 
+    /// The JSON text component of a [`ComponentContent::PlayerHead`]: vanilla's `object`
+    /// component with a `player` profile that holds only the `textures` property, as Adventure's
+    /// `ObjectContents.playerHead().profileProperty(..)` builds it for the Java plugin (no name,
+    /// no id, so the client draws the given texture and resolves nothing; `hat` left at its
+    /// default, drawn). An empty signature is left out.
+    #[must_use]
+    pub fn player_head_json(value: &str, signature: &str) -> String {
+        let property = if signature.is_empty() {
+            serde_json::json!({ "name": "textures", "value": value })
+        } else {
+            serde_json::json!({ "name": "textures", "value": value, "signature": signature })
+        };
+        serde_json::json!({ "player": { "properties": [property] } }).to_string()
+    }
+
     /// Player-head chat sprite component (`<skin_head>`).
     #[must_use]
     pub fn player_head(value: impl Into<String>, signature: impl Into<String>) -> Self {
@@ -495,5 +510,21 @@ impl LegacyState {
         }
 
         *self = target;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_head_json_is_the_vanilla_player_object() {
+        let v: serde_json::Value = serde_json::from_str(&Component::player_head_json("VAL", "SIG")).expect("json");
+        assert_eq!(
+            v,
+            serde_json::json!({"player": {"properties": [{"name": "textures", "value": "VAL", "signature": "SIG"}]}})
+        );
+        let v: serde_json::Value = serde_json::from_str(&Component::player_head_json("V\"\\", "")).expect("json");
+        assert_eq!(v, serde_json::json!({"player": {"properties": [{"name": "textures", "value": "V\"\\"}]}}));
     }
 }
