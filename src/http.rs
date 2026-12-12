@@ -5,19 +5,21 @@
 //! may wait for the network. `start` builds the request and hands it to a future spawned with
 //! `wit_bindgen::spawn_local`: that future runs inside the component-model task of the export that
 //! started it, after the export returned (and released the permit). It only does `wasi:http` I/O
-//! and stores the outcome in a `thread_local` table; `poll` (called from the single repeating task)
-//! only reads that table. Every request carries its own deadline (a clock race inside the future),
+//! and stores the outcome in a static table; `poll` (called from the single repeating task) only
+//! reads that table. Not a `thread_local!`: on `wasm32-wasip3` every async export call runs in its
+//! own task context and sees a fresh thread-local (verified by a smoke run: a request started in
+//! one tick was gone in the next). Every request carries its own deadline (a clock race inside the future),
 //! so a spawned future always ends and the server's stop never waits for it.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::pin;
+use std::sync::Mutex;
 use std::task::Poll as TaskPoll;
 use std::time::{Duration, Instant};
 
 use skins_core::connections::http::{HttpMethod, HttpRequest, HttpResponse};
-use wit_bindgen::JoinHandle;
+use futures::future::{AbortHandle, abortable};
 
 mod io {
     wit_bindgen::generate!({
@@ -50,7 +52,9 @@ pub enum Poll {
 struct Slot {
     deadline: Instant,
     result: Option<Result<HttpResponse, String>>,
-    handle: Option<JoinHandle<()>>,
+    /// Cancels the spawned future (`JoinHandle` is not `Send`, so it cannot live in the static
+    /// table; dropping it detaches the task, it does not cancel it).
+    abort: AbortHandle,
 }
 
 /// The set of in-flight requests.
@@ -59,19 +63,16 @@ pub struct HttpClient {
     slots: HashMap<u64, Slot>,
 }
 
-thread_local! {
-    static CLIENT: RefCell<HttpClient> = RefCell::new(HttpClient { next_id: 1, slots: HashMap::new() });
-}
+static CLIENT: Mutex<Option<HttpClient>> = Mutex::new(None);
 
 /// The only access to the table. The closure makes no host call and never awaits.
 fn with_client<R>(f: impl FnOnce(&mut HttpClient) -> R) -> R {
-    CLIENT.with(|c| f(&mut c.borrow_mut()))
+    let mut guard = CLIENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(guard.get_or_insert_with(|| HttpClient { next_id: 1, slots: HashMap::new() }))
 }
 
-thread_local! {
-    /// Test-only loopback host map (see `load_hostmap`): `(host, port)`.
-    static HOSTMAP: RefCell<Vec<(String, u16)>> = const { RefCell::new(Vec::new()) };
-}
+/// Test-only loopback host map (see `load_hostmap`): `(host, port)`.
+static HOSTMAP: Mutex<Vec<(String, u16)>> = Mutex::new(Vec::new());
 
 /// Name of the fixture file that switches the host map on. It only ever exists in test data
 /// folders (the bot harness copies it there); a production data folder never has it.
@@ -96,11 +97,16 @@ pub fn parse_hostmap(text: &str) -> Vec<(String, u16)> {
 
 /// Install the host map. An empty list turns the feature off (the default).
 pub fn set_hostmap(map: Vec<(String, u16)>) {
-    HOSTMAP.with(|h| *h.borrow_mut() = map);
+    *HOSTMAP.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = map;
 }
 
 fn mapped_port(host: &str) -> Option<u16> {
-    HOSTMAP.with(|h| h.borrow().iter().find(|(n, _)| n.eq_ignore_ascii_case(host)).map(|(_, p)| *p))
+    HOSTMAP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(host))
+        .map(|(_, p)| *p)
 }
 
 /// Number of requests in flight.
@@ -115,29 +121,26 @@ pub fn active_count() -> usize {
 pub fn start(req: &HttpRequest) -> Result<u64, String> {
     let built = build(req)?;
     let timeout = Duration::from_millis(u64::from(req.timeout_ms));
-    let id = with_client(|c| {
-        let id = c.next_id;
-        c.next_id = c.next_id.saturating_add(1);
-        c.slots.insert(
-            id,
-            Slot { deadline: Instant::now() + timeout, result: None, handle: None },
-        );
-        id
-    });
-    let handle = wit_bindgen::spawn_local(async move {
+    let id = with_client(|c| c.next_id);
+    let (task, abort) = abortable(async move {
         let outcome = with_deadline(timeout, run(built)).await;
         with_client(|c| {
             if let Some(slot) = c.slots.get_mut(&id) {
                 slot.result = Some(outcome);
-                slot.handle = None;
             }
         });
     });
-    with_client(|c| match c.slots.get_mut(&id) {
-        // Still waiting: keep the handle so unload can cancel it.
-        Some(slot) if slot.result.is_none() => slot.handle = Some(handle),
-        _ => drop(handle),
+    with_client(|c| {
+        c.next_id = id.saturating_add(1);
+        c.slots.insert(
+            id,
+            Slot { deadline: Instant::now() + timeout, result: None, abort },
+        );
     });
+    // Detached: the result goes into the table, the slot keeps the abort handle.
+    drop(wit_bindgen::spawn_local(async move {
+        let _ = task.await;
+    }));
     Ok(id)
 }
 
@@ -154,13 +157,13 @@ pub fn poll(id: u64) -> Poll {
         }
         if now >= slot.deadline + POLL_GRACE {
             // The future's own deadline should have ended it: give up and cancel it.
-            let handle = c.slots.remove(&id).and_then(|s| s.handle);
-            return (Some(Err("request timed out".to_string())), handle);
+            let abort = c.slots.remove(&id).map(|s| s.abort);
+            return (Some(Err("request timed out".to_string())), abort);
         }
         (None, None)
     });
-    if let Some(mut handle) = stale {
-        handle.cancel();
+    if let Some(abort) = stale {
+        abort.abort();
     }
     match outcome {
         Some(result) => Poll::Done(result),
@@ -170,17 +173,16 @@ pub fn poll(id: u64) -> Poll {
 
 /// Abort one request.
 pub fn cancel(id: u64) {
-    if let Some(mut handle) = with_client(|c| c.slots.remove(&id).and_then(|s| s.handle)) {
-        handle.cancel();
+    if let Some(abort) = with_client(|c| c.slots.remove(&id).map(|s| s.abort)) {
+        abort.abort();
     }
 }
 
 /// Abort everything (plugin unload).
 pub fn cancel_all() {
-    let handles: Vec<JoinHandle<()>> =
-        with_client(|c| c.slots.drain().filter_map(|(_, s)| s.handle).collect());
-    for mut handle in handles {
-        handle.cancel();
+    let aborts: Vec<AbortHandle> = with_client(|c| c.slots.drain().map(|(_, s)| s.abort).collect());
+    for abort in aborts {
+        abort.abort();
     }
 }
 

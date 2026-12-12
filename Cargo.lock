@@ -613,6 +613,7 @@ dependencies = [
 name = "pumpkin-skins"
 version = "1.0.2"
 dependencies = [
+ "futures",
  "pumpkin-plugin-api",
  "skins-core",
  "tracing",

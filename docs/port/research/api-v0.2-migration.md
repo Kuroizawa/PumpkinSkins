@@ -42,10 +42,11 @@ while compiling.
 | Work after returning | wit-bindgen's `spawn_local` (feature `async-spawn`) runs a future inside the component-model task of the export that spawned it, after the export returned its value: "this can be used to express execution-after-returning". The host's admission is dropped at that return (`call_concurrent` resolves on `task.return`), so such a future does **not** hold the permit. It must stay away from Pumpkin resources (they are gone) and only do `wasi:http` I/O and in-memory bookkeeping. | `wit-bindgen 0.64.1 src/rt/async_support/spawn.rs:107-154`, `pumpkin-plugin-runtime/src/executor.rs:366-383` |
 | Unload | `on_unload` is a guest call like any other; the store's final shutdown drains live wasmtime tasks (`poll_no_interesting_tasks`), so a spawned future that never finishes would hang the stop. Every spawned HTTP future therefore has its own deadline and is cancelled on unload. | `executor.rs:1140-1147,1185-1191` |
 | Trap | A guest panic or any host error still poisons the store for good ("Wasm plugin store failed during a guest call"). R1 stays. | `executor.rs:695-702` |
+| Thread-locals | On `wasm32-wasip3` a `thread_local!` value does **not** survive from one export call to the next: every async export runs in its own component-model task context, and std's thread-locals follow that context. Found by running: a request id stored by one tick was missing in the next (`next_id=1 slots=0` on every call). Plugin state therefore lives in `static`s (`Mutex`), never in `thread_local!`. Values that are not `Send` (wit-bindgen's `JoinHandle`) are not stored; a `futures::future::AbortHandle` (`Send`) is kept instead. | smoke run of phase 2 (probe log), `src/http.rs` |
 
 Decision for `src/http.rs` (phase 1): `start` builds the request and `spawn_local`s one future
 per request that does `client::send`, reads the body stream up to the 2 MiB cap and stores the
-result in a `thread_local` table; `poll` (from the tick, as before) only looks at that table.
+result in a static table (not a `thread_local!`, see Thread-locals above); `poll` (from the tick, as before) only looks at that table.
 The job machine of `src/jobs.rs` stays: it is the part that turns lookups into skin applies, and it
 still must not wait inside a handler. What async removes is the hand-written request state
 machine of `http.rs` (the `Sending`/`Waiting`/`Reading` phases, pollables and the per-tick read

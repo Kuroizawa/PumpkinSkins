@@ -18,6 +18,8 @@ pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.3
 # The same wit-bindgen as the API crate (one async runtime in the component); `async-spawn` runs
 # the HTTP requests after the tick task returned, `macros` generates the wasi:http@0.3.0 imports.
 wit-bindgen = { version = "=0.64.1", default-features = false, features = ["macros", "realloc", "async", "async-spawn", "inter-task-wakeup", "std"] }
+# Already in the tree through wit-bindgen: `abortable` gives a cancel handle that can live in a static.
+futures = { version = "0.3.30", default-features = false, features = ["alloc"] }
 tracing = "0.1"
 url = "2"
 uuid = { version = "1", features = ["serde"] }

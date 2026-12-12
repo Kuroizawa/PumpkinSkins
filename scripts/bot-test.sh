@@ -36,7 +36,7 @@ NAME="${BOT_NAME:-SkinsBot}"
 SERVER_RUST_LOG="${BOT_RUST_LOG:-info,pumpkin_wasm_host_common=debug}"
 HOST_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
 BOT_BIN="$BOT_TARGET/$HOST_TRIPLE/release/skins-bot"
-WASM="$PLUGIN_TARGET/wasm32-wasip2/release/pumpkin_skins.wasm"
+WASM="$PLUGIN_TARGET/wasm32-wasip3/release/pumpkin_skins.wasm"
 
 build=1; verbose=(); scenarios=()
 for a in "$@"; do
@@ -123,7 +123,7 @@ if [ "$build" = 1 ]; then
 fi
 [ -f "$WASM" ] || { echo "no plugin wasm at $WASM (run without --no-build)"; exit 2; }
 [ -x "$BOT_BIN" ] || { echo "no bot binary at $BOT_BIN (run without --no-build)"; exit 2; }
-[ -x "$ROOT/run/pumpkin" ] || { echo "run/pumpkin missing (the nightly server binary)"; exit 2; }
+[ -x "$ROOT/run/pumpkin" ] || { echo "run/pumpkin missing (the Pumpkin 0.3.0+26.4-26.70 release binary, see scripts/dev.sh)"; exit 2; }
 
 # ---------------------------------------------------------------- server dir
 # `# config: dotted.key=value` header lines of a scenario -> the plugin's config.toml (written

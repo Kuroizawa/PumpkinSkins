@@ -147,3 +147,6 @@ inexpressible dimension (`java-packets.wit:1908-1912`).
        client to judge is labelled UNVERIFIED and fails harmlessly.
 10. [ ] Never `server.execute_command` for mechanics; sounds via `play_custom_sound`.
 11. [ ] Never register `PacketSentEvent`; never more than one repeating task.
+12. [ ] No `thread_local!` for plugin state: on wasm32-wasip3 every export call sees a fresh one.
+        Use `static` + `Mutex` (`unsafe` is forbidden, so keep only `Send` values there, e.g. a
+        `futures::future::AbortHandle` instead of wit-bindgen's `JoinHandle`).

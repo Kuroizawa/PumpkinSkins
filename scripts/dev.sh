@@ -13,21 +13,23 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Keep the builder's home directory out of the binary (panic messages embed source paths).
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
 RUN="$ROOT/run"
-WASM="$ROOT/target/wasm32-wasip2/release/pumpkin_skins.wasm"
+WASM="$ROOT/target/wasm32-wasip3/release/pumpkin_skins.wasm"
 HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
-REFERENCE_PUMPKIN="$HOME/Documents/Github/WorldInAJar/run/pumpkin"
+# The server: the Pumpkin release the plugin API v0.2 build targets (asset pumpkin-X64-Linux).
+PUMPKIN_RELEASE="0.3.0+26.4-26.70"
+PUMPKIN_SHA256="2faa9a85fe88d8d11769e2d9fd470ca16a649e9d96ca4efbc4be7f8ca9751739"
 
 ensure_run_env() {
   local port="${1:-${SMOKE_PORT:-25640}}"
   mkdir -p "$RUN/plugins"
   if [ ! -x "$RUN/pumpkin" ]; then
-    if [ -x "$REFERENCE_PUMPKIN" ]; then
-      cp "$REFERENCE_PUMPKIN" "$RUN/pumpkin"
-      chmod +x "$RUN/pumpkin"
-    else
-      echo "ERROR: $RUN/pumpkin is missing and $REFERENCE_PUMPKIN was not found" >&2
-      exit 1
-    fi
+    echo "ERROR: $RUN/pumpkin is missing. Download the asset pumpkin-X64-Linux of the Pumpkin release" >&2
+    echo "       $PUMPKIN_RELEASE (https://github.com/Pumpkin-MC/Pumpkin/releases) to run/pumpkin" >&2
+    echo "       (sha256 $PUMPKIN_SHA256) and make it executable." >&2
+    exit 1
+  fi
+  if ! printf '%s  %s\n' "$PUMPKIN_SHA256" "$RUN/pumpkin" | sha256sum -c --status 2>/dev/null; then
+    echo "WARNING: run/pumpkin is not the $PUMPKIN_RELEASE release binary (sha256 differs)" >&2
   fi
   if [ ! -f "$RUN/pumpkin.toml" ]; then
     cat > "$RUN/pumpkin.toml" <<TOML
