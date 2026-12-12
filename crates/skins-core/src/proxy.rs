@@ -324,7 +324,7 @@ pub fn gzip_stored(data: &[u8]) -> Vec<u8> {
 
 /// `checkProxy()` as far as the platform allows. `ENABLED` / `DISABLED` are exact, the deprecated
 /// marker files are honoured in `AUTO`. `AUTO` without a marker cannot ask the host whether it
-/// sits behind a proxy (plugin API v0.1 exposes neither the proxy settings nor `pumpkin.toml`),
+/// sits behind a proxy (plugin API v0.2 exposes neither the proxy settings nor `pumpkin.toml`),
 /// so it is `false`; `warn` lists the log lines (Java WARN texts) the decision produced.
 #[must_use]
 pub fn detect_proxy(mode: ProxyMode, enable_file: bool, disable_file: bool, warn: &mut Vec<String>) -> bool {

@@ -5,13 +5,13 @@
 //! hand out a skull (`giveSkull`) or show a GUI (`openGUI`), and the backend answers with an `ack`
 //! or the actions of a GUI click (`guiActionList`). The wire format is `skins_core::proxy`.
 //!
-//! What the platform allows (plugin API v0.1):
+//! What the platform allows (plugin API v0.2, Pumpkin `0.3.0+26.4-26.70`):
 //! - Receiving: `PlayerCustomPayloadEvent` (fired for every serverbound custom payload of a Java
-//!   player, `pumpkin-core/src/net/java/mod.rs:1227` at f8a6960).
-//! - Sending: `player.send_custom_payload(channel, data)` (`player.wit:1354`).
+//!   player, `pumpkin-core/src/net/java/mod.rs:1229`).
+//! - Sending: `java-player.send-custom-payload(channel, data)` (`player.wit:1503`).
 //! - NOT possible: detecting that the host itself runs behind a proxy (`server.proxyMode.detection
-//!   = AUTO`): API v0.1 exposes neither the host's proxy settings nor `pumpkin.toml` (no `proxy`
-//!   in `server.wit` / `context.wit`, and the plugin may only read its own data folder). AUTO is
+//!   = AUTO`): API v0.2 exposes neither the host's proxy settings nor `pumpkin.toml` (no `proxy`
+//!   in any v0.2 WIT file, and the plugin may only read its own data folder). AUTO is
 //!   therefore "off" unless the deprecated marker file `enableProxyMode.txt` exists; use
 //!   `ENABLED` in `config.yml` behind a proxy.
 

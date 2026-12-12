@@ -1,7 +1,7 @@
 //! Pure-Rust core logic for PumpkinSkins (SkinsRestorer port for Pumpkin MC).
 //!
 //! Contains zero Pumpkin API calls so the entire crate compiles and runs unit tests
-//! natively on the host as well as compiling cleanly to `wasm32-wasip2`.
+//! natively on the host as well as compiling cleanly to `wasm32-wasip3`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(

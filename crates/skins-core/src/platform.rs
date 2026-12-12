@@ -1,10 +1,11 @@
 //! Java and Bedrock players on Pumpkin: the pure decisions (PARITY D15, "Bedrock players").
 //!
 //! Pumpkin speaks the Bedrock protocol itself; there is no Geyser and no Floodgate. The facts the
-//! decisions below rest on (Pumpkin `f8a6960`, `pumpkin-core/src/...`):
+//! decisions below rest on (Pumpkin `f8a6960`, `pumpkin-core/src/...`; the host calls rechecked on
+//! `0.3.0+26.4-26.70`, whose lines are given as such):
 //! - A Bedrock player is a normal `Player` whose connection is `ClientPlatform::Bedrock`
-//!   (`net/mod.rs:146`); API v0.1 tells it by `player.as_bedrock()` being `some`
-//!   (`pumpkin-wasm-host-v0_1/src/player.rs:2809`). `as_java()` is `none` for Bedrock players
+//!   (`net/mod.rs:146`, 0.3.0 `:148`); API v0.2 tells it by `player.as_bedrock()` being `some`
+//!   (0.3.0 `pumpkin-wasm-host/src/player.rs:2880-2889`). `as_java()` is `none` for Bedrock players
 //!   *and* for simulated players (`ClientPlatform::SimulatedPlayer`), so it is not a Bedrock test.
 //! - The Bedrock login builds a profile with **no properties** (`net/bedrock/login/login.rs:93-98`);
 //!   the uuid is a version-3 MD5 of `pocket-auth-1-xuid:<xuid>` (`pumpkin-auth/src/jwt/mod.rs:500-533`),
@@ -15,7 +16,7 @@
 //!   server-side `bedrock_skin`, which is converted **once** from the `textures` property in a task
 //!   spawned by `Server::add_player` before `player-login-event` (`server/mod.rs:792-801`, `:825`), else stays
 //!   a white placeholder (`entity/player.rs:951-958`, `pumpkin-protocol/.../player_list.rs:118`).
-//!   `set_skin` changes only the profile (`pumpkin-wasm-host-v0_1/src/player.rs:2556`).
+//!   `set_skin` changes only the profile (0.3.0 `pumpkin-wasm-host/src/player.rs:2648-2662`).
 //!
 //! Consequences: a `textures` property set on a Bedrock player is what Java viewers see of them
 //! (they see nothing else), it changes nothing for Bedrock viewers or the player, and a Mojang

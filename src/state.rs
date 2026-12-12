@@ -54,7 +54,8 @@ pub struct Marks {
     pub login_ts: HashMap<Uuid, u64>,
     /// The skins GUI each player has open (forgotten on close, quit and unload).
     pub guis: HashMap<Uuid, crate::gui::Open>,
-    /// Screens opened for a player through this plugin (a guess of the server's sync id).
+    /// Menus opened for a player through this plugin, counted (wrapping at 100): a delayed close
+    /// closes only the menu whose click queued it (`Later::CloseGui`).
     pub gui_opens: HashMap<Uuid, u32>,
     /// Players that logged in without online properties and still await the offline-mode warning
     /// (`OfflineModeWarningService.pendingWarnings`).
