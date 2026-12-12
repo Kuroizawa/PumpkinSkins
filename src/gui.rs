@@ -262,8 +262,9 @@ async fn make_item(item: &GuiItem) -> ItemStack {
         stack.set_lore(item.lore.iter().map(|l| component(l.as_str())).collect()).await;
     }
     if item.enchantment_glow {
-        // `enchantment_glint_override = true` instead of Bukkit's hidden Lure enchantment.
-        stack.set_component(DataComponent::EnchantmentGlintOverride, vec![0x01]).await;
+        // `enchantment_glint_override = true` instead of Bukkit's hidden Lure enchantment, through
+        // the typed setter of API v0.2 (no hand-encoded component bytes).
+        stack.set_enchantment_glint_override(Some(true)).await;
     }
     stack
 }
