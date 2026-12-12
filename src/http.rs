@@ -326,7 +326,7 @@ async fn read_response(response: Response) -> Result<HttpResponse, String> {
         .map(|(k, v)| (k, String::from_utf8_lossy(&v).into_owned()))
         .collect();
     let (done_w, done_r) = io::wit_future::new::<Result<(), ErrorCode>>(|| Ok(()));
-    let (mut stream, _trailers) = Response::consume_body(response, done_r);
+    let (mut stream, trailers) = Response::consume_body(response, done_r);
     let mut buf: Vec<u8> = Vec::new();
     loop {
         let (result, chunk) = stream.read(Vec::with_capacity(READ_CHUNK)).await;
@@ -341,6 +341,12 @@ async fn read_response(response: Response) -> Result<HttpResponse, String> {
         }
     }
     drop(done_w);
+    // The end of the stream alone does not mean the body is complete: a body cut short (fewer
+    // bytes than its Content-Length, a dropped connection) is reported through the trailers
+    // future. It is a transport error, as it was on wasi:http 0.2 (the lookup retries it).
+    if let Err(e) = trailers.await {
+        return Err(format!("response body failed: {e:?}"));
+    }
     let text = String::from_utf8_lossy(&buf).into_owned();
     Ok(HttpResponse::new(status, text, headers))
 }

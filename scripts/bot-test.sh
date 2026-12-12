@@ -12,9 +12,10 @@
 #       # plugins: path/to/extra.wasm            extra plugin copied next to ours
 #       # address: <text>                        handshake server address of the bot (BOT_HANDSHAKE_ADDRESS)
 #       # allow-log: <text>                      server log lines containing <text> are not plugin errors
-#       # stub: on                               start tools/stub/stub.py on BOT_STUB_PORT (default 25643)
-#                                                and map every web service of the plugin to it (test-only
-#                                                host map fixture); stopped by PID after the scenario
+#       # stub: on                               documents that the scenario depends on the stub's answers.
+#     Every scenario runs with tools/stub/stub.py on BOT_STUB_PORT (default 25643) and every web service
+#     of the plugin mapped to it (test-only host map fixture), so no scenario contacts a real service;
+#     the stub is stopped by PID after the scenario.
 #     `pumpkin.transferPort` is always set to BOT_PORT (a TRANSFER must come back to this server).
 #   env: BOT_PORT (default 25642), BOT_NAME (default SkinsBot), BOT_RUST_LOG (server log filter)
 #
@@ -168,7 +169,8 @@ write_scenario_files() {
 }
 
 # `# stub: on`: the host map fixture (every service the plugin contacts -> the local stub).
-scenario_uses_stub() { grep -qE '^#[[:space:]]*stub:[[:space:]]*on' "$1"; }
+# Always on: the scenarios talk only to the local stub (no test traffic to the real services).
+scenario_uses_stub() { return 0; }
 write_stub_hostmap() {
   local dir="$OUT/plugins/data/PumpkinSkins" h
   mkdir -p "$dir"

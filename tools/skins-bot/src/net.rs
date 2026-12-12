@@ -26,7 +26,7 @@ use pumpkin_protocol::java::client::play::{
     CBlockUpdate, CSetEntityMetadata, CChunkBatchEnd, CCombatDeath, CKeepAlive, CLogin, CMultiBlockUpdate,
     CPlayDisconnect, CPlayPing, CPlayerPosition, CRemoveEntities, CRespawn, CSetContainerContent,
     CSetContainerSlot, CCloseContainer, COpenScreen, CSetHealth, CSetPlayerInventory, CSetSelectedSlot, CSpawnEntity,
-    CStartConfiguration, CSystemChatMessage, CTakeItemEntity, CActionBar, CTitleText,
+    CStartConfiguration, CSystemChatMessage, CTakeItemEntity, CActionBar, CTitleText, CSetExperience,
     CEntityPositionSync, CCommandSuggestions, CCustomPayload, CGameEvent, CSetCamera, CUpdateAttributes, CUpdateEntityPos, CUpdateEntityPosRot,
 };
 use pumpkin_protocol::java::packet_decoder::TCPNetworkDecoder;
@@ -281,6 +281,8 @@ pub struct State {
     pub transfer: Option<(String, u16)>,
     /// Transfer packets received.
     pub transfers: u32,
+    /// Every Set Experience packet in arrival order: `(level, total experience)`.
+    pub xp_log: Vec<(i32, i32)>,
     needs_loaded: bool,
 }
 
@@ -296,6 +298,8 @@ pub enum InfoEvent {
     Remove {
         uuid: uuid::Uuid,
     },
+    /// A Respawn (world change) arrived here: orders tab updates against respawns.
+    WorldChange,
 }
 
 impl State {
@@ -398,29 +402,35 @@ impl Bot {
         transcript.log(&format!("connecting as {name} (protocol {})", CURRENT_MC_VERSION.protocol_version()));
 
         // Login state.
+        let mut compression: Option<usize> = None;
         loop {
             let pkt = next(&mut reader, t).await?;
             if pkt.id == id_of::<CSetCompression>() {
                 let mut s = &pkt.payload[..];
                 let c = CSetCompression::read(&mut s, &CURRENT_MC_VERSION)
                     .map_err(|e| format!("set compression: {e}"))?;
-                let threshold = usize::try_from(c.threshold.0).unwrap_or(0);
-                reader.set_compression(threshold);
-                if let Some(w) = writer.lock().await.as_mut() {
-                    w.set_compression((threshold, 4));
-                }
-                transcript.log(&format!("compression threshold {threshold}"));
+                // 26.4 (protocol 778): compression is announced here but switched on in both
+                // directions only after the client's login acknowledgement
+                // (pumpkin-core/src/net/java/login/login_acknowledged.rs:19-20).
+                compression = Some(usize::try_from(c.threshold.0).unwrap_or(0));
             } else if pkt.id == id_of::<CLoginSuccess>() {
                 break;
             } else if pkt.id == clientbound::login::LOGIN_DISCONNECT.to_id(CURRENT_MC_VERSION) {
                 let mut s = &pkt.payload[..];
                 let reason = s.get_str().map(|b| b.to_string()).unwrap_or_default();
                 return Err(format!("login refused: {reason}"));
-            } else if pkt.id == clientbound::login::HELLO.to_id(CURRENT_MC_VERSION) {
+            } else if pkt.id == clientbound::login::KEY.to_id(CURRENT_MC_VERSION) {
                 return Err("server requested encryption (online mode); set online_mode = false and encryption = false".into());
             }
         }
         send(&writer, &SLoginAcknowledged).await?;
+        if let Some(threshold) = compression {
+            reader.set_compression(threshold);
+            if let Some(w) = writer.lock().await.as_mut() {
+                w.set_compression((threshold, 4));
+            }
+            transcript.log(&format!("compression threshold {threshold}"));
+        }
 
         // Configuration state.
         send(&writer, &SClientInformationConfig {
@@ -880,6 +890,7 @@ async fn reader_loop(
     let id_custom_payload = id_of::<CCustomPayload>();
     let id_title = id_of::<CTitleText>();
     let id_health = id_of::<CSetHealth>();
+    let id_experience = id_of::<CSetExperience>();
     let id_container_content = id_of::<CSetContainerContent>();
     let id_container_slot = id_of::<CSetContainerSlot>();
     let id_open_screen = id_of::<COpenScreen>();
@@ -988,6 +999,7 @@ async fn reader_loop(
                 let r = CRespawn::read(&mut s, v).map_err(|e| e.to_string())?;
                 let mut st = lock(&state);
                 st.world_changes += 1;
+                st.info_log.push(InfoEvent::WorldChange);
                 st.dimension = r.player_spawn_info.dimension.minecraft_name.to_string();
                 st.gamemode = r.player_spawn_info.game_mode;
                 st.needs_loaded = true;
@@ -1067,6 +1079,10 @@ async fn reader_loop(
                 }
                 tr.log(&format!("<< suggestions #{rid}: {values:?}"));
                 lock(&state).suggestions = Some((rid, values));
+            } else if id == id_experience {
+                let x = CSetExperience::read(&mut s, v).map_err(|e| e.to_string())?;
+                lock(&state).xp_log.push((x.level.0, x.total_experience.0));
+                tr.log(&format!("<< experience level {} total {}", x.level.0, x.total_experience.0));
             } else if id == id_health {
                 let h = CSetHealth::read(&mut s, v).map_err(|e| e.to_string())?;
                 let mut st = lock(&state);

@@ -28,6 +28,14 @@ HOSTS = {
 }
 
 
+def unknown(name):
+    """Names no service knows: `nobody*` (scenario fixtures) and the test bots `SkinsBot*`, which
+    have no account at the real services either (the 1.0.2 suite, run against Mojang, got no skin
+    for them), so a login does not suddenly find a premium skin for the bot."""
+    n = name.lower()
+    return n.startswith("nobody") or n.startswith("skinsbot")
+
+
 def md5hex(s):
     return hashlib.md5(s.encode()).hexdigest()
 
@@ -50,14 +58,14 @@ def respond_ok(host, method, path, body):
             names = json.loads(body or "[]")
         except ValueError:
             names = []
-        return js([{"id": md5hex(n.lower()), "name": n} for n in names if not n.lower().startswith("nobody")])
+        return js([{"id": md5hex(n.lower()), "name": n} for n in names if not unknown(n)])
     if host == "sessionserver.mojang.com":
         u = parts[-1]
         return js({"id": u, "name": "Stub" + u[:6], "properties": [prop(u)]})
     if host == "eclipse.skinsrestorer.net":
         key = parts[-1]
         if parts[1] == "uuid":
-            if key.lower().startswith("nobody"):
+            if unknown(key):
                 return js({"exists": False, "uuid": None})
             return js({"exists": True, "uuid": dashed(md5hex(key.lower()))})
         p = prop(key)
@@ -65,7 +73,7 @@ def respond_ok(host, method, path, body):
     if host == "account.ely.by":
         if "profiles" in parts:
             n = parts[-1]
-            if n.lower().startswith("nobody"):
+            if unknown(n):
                 return (204, "application/json", b"")
             return js({"id": md5hex(n.lower()), "name": n})
         u = parts[-1]

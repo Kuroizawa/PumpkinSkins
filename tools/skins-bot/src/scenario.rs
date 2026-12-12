@@ -125,6 +125,8 @@ pub struct Ctx {
     world_cursor: u32,
     death_cursor: u32,
     info_cursor: usize,
+    /// `xp_log` index at the last `mark`.
+    xp_cursor: usize,
     /// `windows_opened` at the last `mark` (for `expect_window_opens`).
     windows_opened_mark: u32,
     /// Labels set by `mark <label>`: `(spawn_log index, remove_log index)`.
@@ -200,6 +202,7 @@ impl Ctx {
             world_cursor: worlds,
             death_cursor: deaths,
             info_cursor: 0,
+            xp_cursor: 0,
             windows_opened_mark: 0,
             labels: HashMap::new(),
             passed: 0,
@@ -214,6 +217,7 @@ impl Ctx {
             s = s.replace(&format!("{{{k}}}"), v);
         }
         s.replace("{bot}", &self.bot.name)
+            .replace("{port}", &self.port.to_string())
             .replace("{ax}", &self.anchor.x.to_string())
             .replace("{ay}", &self.anchor.y.to_string())
             .replace("{az}", &self.anchor.z.to_string())
@@ -820,6 +824,7 @@ impl Ctx {
                 self.entity_mark = 0;
                 self.pickup_cursor = 0;
                 self.info_cursor = 0;
+                self.xp_cursor = 0;
                 self.world_cursor = s.world_changes;
                 self.death_cursor = s.deaths;
                 let p = s.pos;
@@ -846,6 +851,7 @@ impl Ctx {
                 self.entity_mark = 0;
                 self.pickup_cursor = 0;
                 self.info_cursor = 0;
+                self.xp_cursor = 0;
                 self.world_cursor = s.world_changes;
                 self.death_cursor = s.deaths;
                 drop(s);
@@ -922,6 +928,62 @@ impl Ctx {
                     })
                 }
             }
+            "expect_self_refresh" => {
+                // expect_self_refresh <substring> [timeout]: after the last mark, the bot's OWN tab
+                // entry was removed, then added again with a textures value containing the text,
+                // and after that ADD a respawn (world change) arrived: the order in which a vanilla
+                // client rebuilds its local player from the new entry.
+                let want = a.first().ok_or("expect_self_refresh <substring> [timeout]")?.clone();
+                let t = Self::timeout_arg(&a, 1, 10.0)?;
+                let me = self.bot.name.clone();
+                let found = self
+                    .poll(t, |c| {
+                        let s = lock(&c.bot.state);
+                        let own: Option<uuid::Uuid> = s.info_log.iter().find_map(|e| match e {
+                            crate::net::InfoEvent::Add { uuid, name, .. } if *name == me => Some(*uuid),
+                            _ => None,
+                        });
+                        let own = own?;
+                        let mut stage = 0;
+                        for e in s.info_log.iter().skip(c.info_cursor) {
+                            match (stage, e) {
+                                (0, crate::net::InfoEvent::Remove { uuid }) if *uuid == own => stage = 1,
+                                (1, crate::net::InfoEvent::Add { uuid, textures: Some((v, _)), .. })
+                                    if *uuid == own && v.contains(want.as_str()) => stage = 2,
+                                (2, crate::net::InfoEvent::WorldChange) => stage = 3,
+                                _ => {}
+                            }
+                        }
+                        (stage == 3).then_some(())
+                    })
+                    .await;
+                Ok(match found {
+                    Some(()) => Outcome::Pass(format!("own REMOVE, ADD with '{want}', then a respawn")),
+                    None => {
+                        let s = lock(&self.bot.state);
+                        let seen: Vec<String> = s.info_log.iter().skip(self.info_cursor).map(|e| format!("{e:?}").chars().take(120).collect()).collect();
+                        Outcome::Fail(format!("no own REMOVE -> ADD '{want}' -> respawn; seen {seen:?}"))
+                    }
+                })
+            }
+            "expect_xp" => {
+                // expect_xp <level> [timeout]: a Set Experience packet with this level after the last mark.
+                let level: i32 = a.first().ok_or("expect_xp <level> [timeout]")?.parse().map_err(|e| format!("level: {e}"))?;
+                let t = Self::timeout_arg(&a, 1, 5.0)?;
+                let found = self
+                    .poll(t, |c| {
+                        let s = lock(&c.bot.state);
+                        s.xp_log.iter().skip(c.xp_cursor).find(|(l, _)| *l == level).copied()
+                    })
+                    .await;
+                Ok(match found {
+                    Some((l, total)) => Outcome::Pass(format!("experience level {l} total {total}")),
+                    None => {
+                        let s = lock(&self.bot.state);
+                        Outcome::Fail(format!("no experience packet with level {level}; seen {:?}", &s.xp_log[self.xp_cursor.min(s.xp_log.len())..]))
+                    }
+                })
+            }
             "respawn" => {
                 bot.respawn().await?;
                 Ok(Outcome::Ok)
@@ -938,6 +1000,7 @@ impl Ctx {
                 self.world_cursor = s.world_changes;
                 self.death_cursor = s.deaths;
                 self.info_cursor = s.info_log.len();
+                self.xp_cursor = s.xp_log.len();
                 self.windows_opened_mark = s.windows_opened;
                 drop(s);
                 self.log_cursor = self.server_log.as_deref().and_then(|p| std::fs::read(p).ok()).map_or(0, |b| b.len());

@@ -40,8 +40,8 @@ fn greedy(args: &ConsumedArgs) -> String {
     }
 }
 
-fn call(request: &str) -> String {
-    match pumpkin_plugin_api::ipc::send_ipc_message(SKINS, request.as_bytes()) {
+async fn call(request: &str) -> String {
+    match pumpkin_plugin_api::ipc::send_ipc_message(SKINS.to_string(), request.as_bytes().to_vec()).await {
         Ok(Ok(reply)) => String::from_utf8_lossy(&reply).into_owned(),
         Ok(Err(e)) => format!("{{\"ok\":false,\"error\":\"{e}\"}}"),
         Err(()) => "{\"ok\":false,\"error\":\"PumpkinSkins is not loaded\"}".to_string(),
@@ -50,8 +50,8 @@ fn call(request: &str) -> String {
 
 struct Send;
 impl CommandHandler for Send {
-    fn handle(&self, sender: CommandSender, _server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
-        let reply = call(&greedy(&args));
+    async fn handle(&self, sender: CommandSender, _server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
+        let reply = call(&greedy(&args)).await;
         info!("API-REPLY {reply}");
         say(&sender, &reply);
         Ok(1)
@@ -60,8 +60,8 @@ impl CommandHandler for Send {
 
 struct Subscribe(&'static str);
 impl CommandHandler for Subscribe {
-    fn handle(&self, sender: CommandSender, _server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
-        let reply = call(self.0);
+    async fn handle(&self, sender: CommandSender, _server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
+        let reply = call(self.0).await;
         info!("API-REPLY {reply}");
         say(&sender, &reply);
         Ok(1)
@@ -70,7 +70,7 @@ impl CommandHandler for Subscribe {
 
 struct Mode;
 impl CommandHandler for Mode {
-    fn handle(&self, sender: CommandSender, _server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
+    async fn handle(&self, sender: CommandSender, _server: Server, args: ConsumedArgs) -> Result<i32, CommandError> {
         *MODE.lock().unwrap_or_else(|e| e.into_inner()) = greedy(&args);
         info!("API-MODE {}", greedy(&args));
         say(&sender, "mode set");
@@ -98,7 +98,7 @@ impl Plugin for Example {
         }
     }
 
-    fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         let _ = context.register_permission(&Permission {
             node: PERMISSION.to_string(),
             description: "Use the skinsapi example command".to_string(),
@@ -110,17 +110,17 @@ impl Plugin for Example {
             .then(CommandNode::literal("subscribe").execute(Subscribe("{\"op\":\"subscribe_apply\"}")))
             .then(CommandNode::literal("unsubscribe").execute(Subscribe("{\"op\":\"unsubscribe_apply\"}")))
             .then(CommandNode::literal("mode").then(text_arg().execute(Mode)));
-        context.register_command(command, PERMISSION);
+        context.register_command(command, PERMISSION.to_string()).await;
         info!("SkinsApiExample {} enabled", env!("CARGO_PKG_VERSION"));
         Ok(())
     }
 
-    fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
         Ok(())
     }
 
     /// The apply event of PumpkinSkins: answer according to the mode.
-    fn handle_ipc_message(&self, sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
+    async fn handle_ipc_message(&self, sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
         if sender != SKINS {
             return Err("only PumpkinSkins may send events".to_string());
         }

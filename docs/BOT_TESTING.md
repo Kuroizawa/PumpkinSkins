@@ -2,7 +2,9 @@
 
 `tools/skins-bot` is a headless Java-protocol client (a copy of the WorldInAJar bot, extended with
 player-info add/remove decoding, the Transfer packet and the steps `expect_skin`,
-`expect_player_info_remove`, `expect_no_player_info_remove`, `follow_transfer`).
+`expect_player_info_remove`, `expect_no_player_info_remove`, `follow_transfer`). It speaks Minecraft
+26.4 (protocol 778) through Pumpkin's own protocol crates at the server release we run
+(`0.3.0+26.4-26.70`); on 26.4 compression is switched on only after the login acknowledgement.
 
     BOT_PORT=25642 scripts/bot-test.sh [--no-build] [-v] [scenario...]
 
@@ -11,8 +13,8 @@ Each scenario gets a fresh throwaway server in `target/bot-server/` (offline mod
 `config.yml`; `pumpkin.transferPort` is always the bot port. `pumpkin.selfRefresh` defaults to `TRANSFER`: scenarios
 that do not want the reconnect set `# config: pumpkin.selfRefresh=NOTICE`. A `<name>.bot2` file is played by a
 second bot `SkinsBot2` at the same time; both sync through chat (`console tellraw @a "TOKEN"` /
-`expect_chat TOKEN`). Skins are injected offline with `skinsdebug setraw <player> <value> [signature]`;
-`set_notch_signed` is the only scenario that uses the network (Mojang, name `Notch`).
+`expect_chat TOKEN`). Skins are injected offline with `skinsdebug setraw <player> <value> [signature]`.
+Every scenario runs against the local stub (below); none contacts a real service.
 
 Scenarios: `login_stored_skin`, `set_refresh_others` (+bot2), `other_world_hygiene` (+bot2),
 `self_transfer`, `unsigned_value` (+bot2), `set_notch_signed` (+bot2).
@@ -20,7 +22,7 @@ Scenarios: `login_stored_skin`, `set_refresh_others` (+bot2), `other_world_hygie
 Plan 04 (commands): `skin_set_custom` (+bot2), `skin_clear`, `skin_cooldown`, `skin_permissions`,
 `skin_undo_history_favourite`, `skin_url_denied`, `sr_info_drop`, `skull_give` (checks the `profile`
 component of the head), `skin_selector`, `commands_disabled`. `# config:` header keys may be nested
-to any depth. `skin_clear`, `skin_selector` and `sr_info_drop` use the network (Mojang) for a name lookup.
+to any depth. `skin_clear`, `skin_selector` and `sr_info_drop` do a name lookup (answered by the stub).
 
 Plan 05 (GUI): the window steps `expect_window <title> [timeout]`, `expect_window_slot <slot> <text|empty>`
 (the text is a substring of the item description: key, name, lore, `profile=[textures=...]`, `glint`),
@@ -29,7 +31,7 @@ with button 0/1/2 and slot -999 for start/end, 6 = double click), `close_window`
 Container) and `expect_no_window` (a Close Container from the server arrived). Scenarios: `gui_open`,
 `gui_select` (+bot2), `gui_pages` (76 custom skins), `gui_page_bug` (the kept page-boundary bug,
 recommendations fixture `gui_recs_30.json`), `gui_recommendations`, `gui_favourite`, `gui_history`,
-`gui_clear` (network: Mojang), `gui_no_steal`, `gui_permission_locked` (+bot2, per-skin permissions),
+`gui_clear` (name lookup, stub), `gui_no_steal`, `gui_permission_locked` (+bot2, per-skin permissions),
 `gui_disabled`. Custom skins are seeded with `skinsdebug setraw` (which itself creates the custom skin
 `raw_<name>`, so it shows up in the GUI) + `sr createcustom` + `sr setcustomname`; the recommendations
 feed is kept offline with `api.fetchRecommendedSkins=false` or `advanced.noConnections=true`.
@@ -68,7 +70,9 @@ Scenarios: `cmd_url_stub` (`/skin search|edit|upload|url|set <url>`, `/skull url
 
 `tools/stub/stub.py` answers every web service the plugin contacts (Mojang, Eclipse, Ely.by, MineSkin, the
 recommendations feed, GitHub releases). `scripts/bot-test.sh` starts it on `127.0.0.1:BOT_STUB_PORT` (default 25643)
-for a scenario with `# stub: on` and stops it by PID afterwards. It answers per host in a "mode" (`ok 500 429 429nr 404
+for **every** scenario (since 1.1.0; `# stub: on` only documents that a scenario depends on the stub's answers)
+and stops it by PID afterwards. Like the real services, it knows no account for the names `nobody*` and the test
+bots `SkinsBot*`. It answers per host in a "mode" (`ok 500 429 429nr 404
 204 empty truncated wrongtype garbage redirect big slow hang drop`), switched by the `stub` step.
 
 To reach it the HTTP driver has a **test-only host map** (`src/http.rs`, `parse_hostmap`). It is off unless the plugin's
@@ -77,6 +81,7 @@ writes; the plugin logs a `TEST ONLY` warning when it finds it. A mapped host is
 `127.0.0.1:<port>` only (path `/<host>/<path>`), never from another address, and an unmapped host is unaffected.
 Do not create that file in a production data folder.
 
-Real-network checks stay read-only and SKIP on transport errors: the selftest `mojang_https_get`,
-`mojang_profile_lookup`, `update_check_release` and the scenarios `set_notch_signed` / `gui_clear` (Mojang name lookups).
-Uploads (MineSkin) are only ever sent to the stub.
+Real-network checks are only the selftest's read-only `mojang_https_get`, `mojang_profile_lookup` and
+`update_check_release` (`scripts/dev.sh smoke`), which SKIP on transport errors. The scenarios that looked names up
+at Mojang up to 1.0.2 (`set_notch_signed`, `skin_clear`, `skin_selector`, `sr_info_drop`, `gui_clear`) get the
+stub's answers. Uploads (MineSkin) are only ever sent to the stub.

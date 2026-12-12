@@ -14,7 +14,7 @@ description = "Example plugin that uses the PumpkinSkins plugin API over IPC."
 crate-type = ["cdylib"]
 
 [dependencies]
-pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.2.2+26.3-26.60" }
+pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", tag = "0.3.0+26.4-26.70" }
 tracing = "0.1"
 
 [profile.release]
