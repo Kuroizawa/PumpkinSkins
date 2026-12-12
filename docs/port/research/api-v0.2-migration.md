@@ -140,9 +140,81 @@ the client's version.
 | Re-entrancy | Unchanged from v0.1: `set_skin` does not re-enter; `teleport` fires `PlayerChangedWorldEvent` (our handler), so no lock across it. |
 | Await while locked | Forbidden; enforced by keeping every lock inside the `with_*` closures (sync closures cannot `.await`). |
 | HTTP | Still a host import gated by `http.outbound`; now `wasi:http@0.3.0` through generated bindings; one spawned future per request with connect/first-byte timeouts plus the own deadline; 2 MiB cap; max concurrency 8 as before; no redirects followed. |
-| Unload | Tick task cancelled first; live HTTP futures cancelled (`JoinHandle::cancel`) so the store can drain; players in the limbo world rescued as before (teleports are now awaited). |
+| Unload | Tick task cancelled first; live HTTP futures cancelled (a `futures` `AbortHandle` per request, see Thread-locals in §2) so the store can drain; players in the limbo world rescued as before (teleports are now awaited). |
 | Limbo world | `create-world`/`unload-world` are async but otherwise identical; marker via `PersistentDataHolder::set_string` (async). A limbo world left by 1.0.x is not reloaded by Pumpkin across restarts, so nothing to migrate. |
 | Transfer | Still available (`player.transfer`, returns whether the packet was queued) and kept as the fallback/old route. |
 | IPC | `handle_ipc_message` is async; the message format (JSON, `docs/API.md`) does not change. `send-ipc-message` to subscribers is awaited. |
 | Permissions | Declaration format unchanged (`permission` record, namespace `PumpkinSkins:`). |
 | Old plugin file | A 1.0.x wasm on 0.3.0: one `ERROR … unsupported version of the API: 0.1.0`, the server starts without the plugin, the data folder is not touched [RUN]. |
+
+## 7. Workaround inventory (owner's change to phase 4)
+
+Every place where 1.0.2 does something through a workaround, from the code comments, `PARITY.md`,
+`EXPERIMENTS.md`, the plans, `execute_command` uses (none: `grep -rn execute_command src/` is
+empty), polling in place of events, packet tricks and the Bedrock limits. Each row is decided in
+phase 4: **replace** (native route proven by a scenario becomes the only route), **kept with
+proof** (file and line in the 0.3.0 source), or **needs a real client** (the bot cannot prove it).
+Paths are under `.reference/pumpkin-0.3/crates/`.
+
+| # | Workaround in 1.0.2 | Native route on v0.2 | Plan |
+|---|---|---|---|
+| W1 | Own skin: reconnect through `player.transfer` (`pumpkin.selfRefresh: TRANSFER`) or a notice (`NOTICE`) | **None native.** `player.respawn` is a death respawn (`pumpkin-core/src/entity/player.rs:5994`); typed `c-respawn` has an inexpressible dimension (`pumpkin-plugin-wit/v0.2/java-packets.wit:1908-1912`) and the host does not serialize it (no `CRespawn` arm in `pumpkin-wasm-host/src/generated_packets.rs:17-1140`); typed `c-player-info-update` cannot carry `textures` (its `properties` field uses the attribute `property` record, `java-packets.wit:1778-1781` and `2243-2247`) and is not serialized either (`generated_packets.rs:1140` `_ => None`). Route left: `java-player.send-raw-packet` (`player.wit:1497`) with our own encoders for PlayerInfoUpdate ADD and a same-dimension Respawn, then host calls for the rest. | New value `pumpkin.selfRefresh: RESPAWN`, edge-case matrix, scenario proves packets and server state. The picture needs a real client, so TRANSFER stays the default until that is confirmed (**needs a real client**). |
+| W2 | Viewers: round trip through the void limbo world | **None native.** `hide-player`/`show-player` only edit a set nothing reads (`pumpkin-core/src/entity/player.rs:4935-4959`); typed `c-player-info-update` see W1; a raw re-spawn of the player entity for each viewer would replace the server's own spawn/metadata/equipment code with hand-encoded packets (a bigger packet trick than the round trip, which lets the server send all of it). | **Kept with proof.** |
+| W3 | Tab-entry hygiene: typed `CRemovePlayerInfo` to players in other worlds before the round trip | **None native**: no call removes a tab entry for one viewer (`hide-player` see W2); the typed packet is the host-encoded form (`generated_packets.rs:660-670`). | **Kept with proof.** |
+| W4 | XP after the round trip: raw-built typed `CSetExperience` | **Native**: `player.set-experience-points` (`player.wit:1234`) → `Player::set_experience` resets `last_sent_xp` and resends (`pumpkin-core/src/entity/player.rs:6880-6898`); the world change itself still sends no XP (`player.rs:5290-5320`). | **Replace**; scenario checks the XP packet after a trip. |
+| W5 | Effects after the round trip: re-add each effect (`add_effect`) | Native already (host call); no "resend effects" call exists in WIT (`send_active_effects` is used only by the join, `pumpkin-core/src/world/mod.rs:4776`). | Kept (already native). |
+| W6 | Menu close: client-side `CCloseContainer` with a guessed id; server kept a stale handler until the client's next close (`docs/port/findings/gui_stale_close.scn.txt`) | **Native**: `player.close-inventory` (`player.wit:1048`) → `close_handled_screen` (`pumpkin-core/src/entity/player.rs:7164-7197`). | **Replaced** in phase 1; the stale-close finding becomes a suite scenario. |
+| W7 | Dismount before the round trip, remount after | **None native** for a riding player: a player's own cross-world teleport never dismounts (`pumpkin-core/src/entity/player.rs:8561-8591`, `5175-5230`); only a vehicle's teleport carries its passengers (`entity/mod.rs:5230-5260`). | **Kept with proof.** |
+| W8 | Head items and menu heads: `profile` component as raw bytes (`set_component(Profile, bytes)`) | No typed profile setter (`item-stack.wit:39-160`: no profile/skull call); `set-component` with bytes is the API's own route. | Kept with proof. |
+| W9 | Favourite glint: `set_component(EnchantmentGlintOverride, [0x01])` | **Native**: `item-stack.set-enchantment-glint-override(option<bool>)` (`item-stack.wit:96`). | **Replace.** |
+| W10 | `proxyMode.detection: AUTO` cannot ask the host | **None**: no proxy setting in any v0.2 WIT (`grep -i 'proxy\|bungee\|forward' pumpkin-plugin-wit/v0.2/*.wit` empty apart from movement `velocity`). | **Kept with proof.** |
+| W11 | Chat head objects (`advanced.playerHeadChatObjects`) degrade to nothing | **None**: `text.wit` identical to v0.1. | **Kept with proof.** |
+| W12 | Transfer target port: fixed default 25565 | **Native**: `server.get-port` (`server.wit:287`) is the server's own port. | **Replace** the default (old values still read as they are). |
+| W13 | HTTP: hand-written start/poll state machine over `wasi:http@0.2` pollables | **Native**: `wasi:http@0.3.0` async in spawned futures. | **Replaced** in phase 1. |
+| W14 | Jobs: commands answer when a polled job finishes, not by awaiting the lookup | **None**: awaiting the network inside a handler holds the one permit of all plugins (`pumpkin-plugin-runtime/src/chain.rs:17-105`, `executor.rs:695-740`); a spawned future cannot touch Pumpkin resources after its export returned (`pumpkin-wasm-host/src/scheduler.rs:222-252`). | **Kept with proof.** |
+| W15 | Delayed work: a queue in the single repeating task (`run_later`) instead of `schedule_delayed_task` | Native delayed tasks no longer leak (`pumpkin-plugin-api/src/scheduler.rs:67-85`), but each is a separate root guest call that takes the shared permit (`chain.rs:17-105`); the queue runs all due work in one budgeted call. | Kept: design (rule R5, measured tick budget), not a platform workaround. |
+| W16 | Bedrock: `/skins` menu refused | Forms exist (`bedrock-player.open-form`, `player.wit:1574`; `bedrock-form-response-event`, `event.wit:304`); Bedrock inventory actions still fire no `InventoryClickEvent` (no match under `pumpkin-core/src/net/bedrock/`). | **Needs a real client** (the bot speaks Java only); not shipped blind. |
+| W17 | Bedrock viewers never see a skin change | **None**: `set-skin` only replaces the profile property (`pumpkin-wasm-host/src/player.rs:2648-2662`); the Bedrock skin is converted once at join (`pumpkin-core/src/server/mod.rs:868`). A plugin-side PNG download + decode + raw Bedrock skin packet is a new network host and decoder. | **Kept with proof**; upstream fix noted. |
+| W18 | Bedrock players: no refresh (no transfer, round trip, dismount) | as W1/W2; a Bedrock client is needed to judge any route. | **Needs a real client.** |
+| W19 | Messages rendered by our own MiniMessage renderer, host `i18n` unused | Host `i18n` maps a key to a string per locale (`i18n.wit:12,20`); it renders no MiniMessage and no placeholders, which the 60 SkinsRestorer locale files need. | Not a workaround of the platform; kept. |
+| W20 | Update checker cannot download (a plugin cannot replace its own module) | unchanged: the plugin may write only its data folder (`fs.write.data`). | Kept with proof. |
+| W21 | SQL storage deferred (blocking drivers would hold the permit) | v0.2 removes the blocker in principle (`wasi:sockets@0.3` async in spawned futures), but there is no SQL driver for `wasm32-wasip3`. | A deferred feature, not a workaround; out of scope of plan 07, reported. |
+
+## 8. W1 self refresh without a reconnect: design and edge-case matrix
+
+The round trip through the limbo world already sends the player two Respawn packets, and a
+Respawn names the dimension **type** (`minecraft:overworld` for the limbo world too,
+`pumpkin-core/src/entity/player.rs:5240-5255`), so each one makes a vanilla client build a new
+local player. The new local player reads its skin from the player's own tab entry. What the round
+trip does not do is refresh that own entry: the server sends tab entries to the *other* players,
+and the client ignores an ADD for a uuid it already holds. So `pumpkin.selfRefresh: RESPAWN` =
+the NOTICE round trip, plus, when the player arrives in the limbo world and before the return
+teleport, a typed `CRemovePlayerInfo` of the player to themself and a raw `PlayerInfoUpdate` ADD
+(`java-player.send-raw-packet`, id 72 at protocol 778) carrying the new `textures`. Raw because the
+typed record cannot carry the property (W1 in §7). The ADD mirrors the server's own join ADD:
+actions `ADD_PLAYER | UPDATE_GAME_MODE | UPDATE_LISTED | UPDATE_LATENCY | UPDATE_LIST_PRIORITY |
+UPDATE_HAT` = `0xDD`, listed, latency 0, order 0, hat shown (`pumpkin-core/src/world/mod.rs:4191-4210`,
+encoder `pumpkin-protocol/src/java/client/play/player_info_update.rs`). No hand-encoded Respawn is
+needed: the server sends both. Raw and typed packets share the connection's outgoing queue
+(`pumpkin-core/src/net/java/mod.rs:609-624`), and the return teleport runs one tick later.
+
+| Case | Decision |
+|---|---|
+| Riding / ridden | As for NOTICE: dismount before, remount after the trip (W7). |
+| Sleeping, flying, gliding, open container, spectating an entity | As for NOTICE: the cross-world teleport does what it does for any world change (abilities, held slot and health are resent by the server, `player.rs:5290-5320`). |
+| Dead | As for NOTICE: no trip while dead, retried 20 ticks later (bounded). |
+| Already in the limbo world / a trip running | As for NOTICE: `again` makes one more trip after this one; the own ADD reads the property current at the time it is sent. |
+| Other dimension (nether, end) | Trip nether → limbo (overworld type) → nether: both Respawns change the dimension; the own entry is replaced while in limbo, so the return Respawn builds the local player from it. |
+| Potion effects, XP | Resent by the plugin after the trip (W4, W5). |
+| First tick after join | The login-time apply sets the skin before anybody gets a tab entry; no trip (unchanged). |
+| Bedrock / simulated players | No refresh (D15), as for NOTICE. |
+| Behind a proxy | Works: no reconnect, so no transfer host or port is needed (the main gain over TRANSFER). |
+| Server at its player limit | Not affected: nobody reconnects. |
+| Two changes within a second | Second change sets `again`; the second trip sends the second property. |
+| Tab-list name set by another plugin | The raw ADD carries no display name (as the server's own ADD); the plugin then sets the name again through the host (`set-tab-list-name(get-tab-list-name())`), which sends the update to everybody. |
+| Unlisted / custom tab order set by another plugin | WIT has setters but no getters for listed and order (`player.wit:915,919`), so the own ADD lists the player for themself with order 0, as the server's join ADD does. Other viewers are not affected. |
+| Chat session | Pumpkin attaches the chat session to tab entries (`INITIALIZE_CHAT`, `pumpkin-core/src/net/java/play/chat_message.rs:229-232`, `world/mod.rs:4445-4483`); the plugin cannot read the session keys, so the player's own entry has none after the refresh. Signed chat of the player may be shown as not secure **on their own screen** until they rejoin. **Needs a real client** to judge. |
+| What the bot can prove | Order and content: own REMOVE, then own ADD with the new `textures`, then a Respawn (`expect_self_refresh`), decoded with Pumpkin's own protocol crates; the player stays connected and back at the origin. Whether the vanilla client draws the new skin: **needs a real client**. |
+
+Default: TRANSFER stays the default and NOTICE stays available, until a real Java client confirms
+RESPAWN (owner rule: nothing that the bot cannot prove is shipped as the default).
