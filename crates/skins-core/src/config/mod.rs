@@ -1,5 +1,10 @@
 //! Configuration model, YAML parser, migrations, post-load corrections, and commented
 //! `config.yml` renderer (spec04 §1–§12 and Plan D1–D7).
+//!
+//! Only the options that have an effect on Pumpkin are modelled (audit:
+//! `docs/port/config-audit.md`). Settings that only exist for Java servers are recognised when a
+//! SkinsRestorer or PumpkinSkins 1.0.x file still holds them ([`REMOVED_KEYS`]), reported once
+//! and dropped by the next rewrite; see [`ParseReport`] and [`load_notices`].
 
 pub mod migrate;
 mod render;
@@ -16,38 +21,6 @@ pub const CONSENT_MESSAGE: &str = "I will follow the rules";
 
 /// Default `commands.maxHistoryLength` (`SharedGUI.HEAD_COUNT_PER_PAGE = 9 * 4`).
 pub const HEAD_COUNT_PER_PAGE: i32 = 36;
-
-/// Storage backend selection (`DatabaseConfig.DatabaseType`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DatabaseType {
-    File,
-    Mysql,
-    Postgresql,
-}
-
-impl DatabaseType {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::File => "FILE",
-            Self::Mysql => "MYSQL",
-            Self::Postgresql => "POSTGRESQL",
-        }
-    }
-
-    #[must_use]
-    pub fn parse_str(s: &str) -> Option<Self> {
-        if s.eq_ignore_ascii_case("FILE") {
-            Some(Self::File)
-        } else if s.eq_ignore_ascii_case("MYSQL") {
-            Some(Self::Mysql)
-        } else if s.eq_ignore_ascii_case("POSTGRESQL") {
-            Some(Self::Postgresql)
-        } else {
-            None
-        }
-    }
-}
 
 /// Proxy mode detection (`ServerConfig.ProxyMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,35 +104,6 @@ impl Default for MessagesConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DatabaseConfig {
-    pub db_type: DatabaseType,
-    pub host: String,
-    pub port: i32,
-    pub database: String,
-    pub username: String,
-    pub password: String,
-    pub max_pool_size: i32,
-    pub table_prefix: String,
-    pub connection_options: String,
-}
-
-impl Default for DatabaseConfig {
-    fn default() -> Self {
-        Self {
-            db_type: DatabaseType::File,
-            host: "localhost".to_string(),
-            port: 3306,
-            database: "db".to_string(),
-            username: "root".to_string(),
-            password: "pass".to_string(),
-            max_pool_size: 10,
-            table_prefix: "sr_".to_string(),
-            connection_options: "sslMode=trust&serverTimezone=UTC".to_string(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestrictSkinUrlsConfig {
     pub enabled: bool,
     pub list: Vec<String>,
@@ -219,7 +163,6 @@ impl Default for CustomHelpConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandsConfig {
-    pub force_default_permissions: bool,
     pub skin_change_cooldown: i32,
     pub skull_get_cooldown: i32,
     pub skin_error_cooldown: i32,
@@ -239,7 +182,6 @@ pub struct CommandsConfig {
 impl Default for CommandsConfig {
     fn default() -> Self {
         Self {
-            force_default_permissions: true,
             skin_change_cooldown: 30,
             skull_get_cooldown: 30,
             skin_error_cooldown: 5,
@@ -345,30 +287,6 @@ impl Default for StorageConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotAllowedCommandServersConfig {
-    pub enabled: bool,
-    pub if_no_server_block_command: bool,
-    pub allow_list: bool,
-    pub list: Vec<String>,
-}
-
-impl Default for NotAllowedCommandServersConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            if_no_server_block_command: true,
-            allow_list: false,
-            list: vec!["auth".to_string()],
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ProxyConfig {
-    pub not_allowed_command_servers: NotAllowedCommandServersConfig,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundConfig {
     pub enabled: bool,
     pub value: String,
@@ -386,21 +304,18 @@ impl Default for SoundConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxyModeConfig {
     pub detection: ProxyMode,
-    pub api: bool,
 }
 
 impl Default for ProxyModeConfig {
     fn default() -> Self {
         Self {
             detection: ProxyMode::Auto,
-            api: true,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
-    pub resource_pack_fix: bool,
     pub dismount_player_on_skin_update: bool,
     pub remount_player_on_skin_update: bool,
     pub dismount_passengers_on_skin_update: bool,
@@ -411,7 +326,6 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            resource_pack_fix: true,
             dismount_player_on_skin_update: true,
             remount_player_on_skin_update: true,
             dismount_passengers_on_skin_update: false,
@@ -459,25 +373,11 @@ impl Default for ApiConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AdvancedConfig {
     pub disable_on_join_skins: bool,
-    pub enable_paper_join_listener: bool,
-    pub teleport_refresh: bool,
     pub no_connections: bool,
     pub player_head_chat_objects: bool,
-}
-
-impl Default for AdvancedConfig {
-    fn default() -> Self {
-        Self {
-            disable_on_join_skins: false,
-            enable_paper_join_listener: true,
-            teleport_refresh: false,
-            no_connections: false,
-            player_head_chat_objects: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -504,15 +404,14 @@ impl Default for PumpkinConfig {
     }
 }
 
-/// Complete typed PumpkinSkins configuration (all 77 SkinsRestorer keys + 4 `pumpkin.*` keys).
+/// Complete typed PumpkinSkins configuration: the 59 SkinsRestorer keys that work on Pumpkin plus
+/// the 4 `pumpkin.*` keys.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Config {
     pub messages: MessagesConfig,
-    pub database: DatabaseConfig,
     pub commands: CommandsConfig,
     pub gui: GuiConfig,
     pub storage: StorageConfig,
-    pub proxy: ProxyConfig,
     pub server: ServerConfig,
     pub login: LoginConfig,
     pub api: ApiConfig,
@@ -536,23 +435,162 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// Settings of SkinsRestorer (and of PumpkinSkins 1.0.x, which copied them) that have no effect
+/// on Pumpkin and are no longer written. `true` marks a whole section. Includes the pre-v14 names
+/// of the same options, which the migration no longer moves.
+pub const REMOVED_KEYS: &[(&str, bool)] = &[
+    ("database", true),
+    ("commands.forceDefaultPermissions", false),
+    ("proxy", true),
+    ("server.resourcePackFix", false),
+    ("server.proxyMode.api", false),
+    ("advanced.enablePaperJoinListener", false),
+    ("advanced.teleportRefresh", false),
+    // pre-v14 layout (spec04 §12.3)
+    ("MySQL", true),
+    ("SkinWithoutPerm", false),
+    ("NotAllowedCommandServers", true),
+    ("ResourcePackFix", false),
+    ("EnablePaperJoinListener", false),
+];
+
+/// At most this many key names are listed in one notice line.
+const NOTICE_LIST_MAX: usize = 12;
+
 /// Report returned alongside a parsed [`Config`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParseReport {
-    /// True when any declared key was missing or had an invalid type/value, or a migration ran.
+    /// True when the file should be written again: a key was missing or invalid, a migration ran,
+    /// or the file still holds removed settings. A file rendered by [`Config::render`] never needs
+    /// a rewrite, so a rewrite happens once and not on every start.
     pub needs_rewrite: bool,
     /// Paths of keys that were missing or invalid and fell back to defaults.
     pub defaulted_keys: Vec<&'static str>,
-    /// Details of any v14 / database / GUI migrations that ran.
+    /// The part of `defaulted_keys` that was present but unusable (wrong type or value).
+    pub invalid_keys: Vec<&'static str>,
+    /// Removed settings found in the file, as `REMOVED_KEYS` names them (`database.*` for a section).
+    pub removed_keys: Vec<String>,
+    /// Keys that are neither read nor known removed settings (typos, other plugins' keys...).
+    pub unknown_keys: Vec<String>,
+    /// `MYSQL` or `POSTGRESQL` when the file asks for database storage (`database.type`, or the
+    /// older `database.enabled` / `MySQL.Enabled`). Pumpkin always uses FILE storage.
+    pub requested_storage: Option<&'static str>,
+    /// The file held at least one key (an empty or comment-only file is not worth a backup).
+    pub file_had_keys: bool,
+    /// Details of any v14 / GUI migrations that ran.
     pub migration: MigrationReport,
+    /// Every key path the parser reads, in order (the kept options).
+    read_keys: Vec<&'static str>,
 }
 
-/// Log severity emitted by [`apply_post_load_corrections`].
+impl ParseReport {
+    /// Keep a copy of the file before it is rewritten. Every rewrite of a file that had keys is
+    /// backed up: the rewrite drops removed and unknown keys, invalid values and the admin's own
+    /// comments, and none of that may be lost.
+    #[must_use]
+    pub const fn backup_before_rewrite(&self) -> bool {
+        self.needs_rewrite && self.file_had_keys
+    }
+
+    /// Every key path a current `config.yml` holds, in file order.
+    #[must_use]
+    pub fn kept_keys(&self) -> &[&'static str] {
+        &self.read_keys
+    }
+}
+
+/// The log lines that describe what loading `config.yml` found and did, at most one per kind.
+/// `rewritten`: the file is being written again from the parsed values; `backup`: the name of the
+/// copy kept before that.
+#[must_use]
+pub fn load_notices(report: &ParseReport, rewritten: bool, backup: Option<&str>) -> Vec<PostLoadLog> {
+    let mut logs = Vec::new();
+    let saved = backup.map_or_else(String::new, |b| format!(" The previous file is saved as {b}."));
+    if let Some(kind) = report.requested_storage {
+        logs.push(PostLoadLog {
+            level: LogLevel::Error,
+            message: format!(
+                "database.type {kind} is not supported on Pumpkin: an SQL driver would block the whole \
+                 server. Skins and player data are stored as files in the data folder (FILE)."
+            ),
+        });
+    }
+    if !report.removed_keys.is_empty() {
+        logs.push(PostLoadLog {
+            level: LogLevel::Warn,
+            message: format!(
+                "config.yml holds settings that have no effect on Pumpkin and {}: {}.{saved}",
+                if rewritten { "were removed from the file" } else { "are ignored" },
+                list_keys(&report.removed_keys)
+            ),
+        });
+    }
+    if !report.unknown_keys.is_empty() {
+        let what = if rewritten {
+            format!("removed from the file.{saved}")
+        } else {
+            "delete or correct them.".to_string()
+        };
+        logs.push(PostLoadLog {
+            level: LogLevel::Warn,
+            message: format!(
+                "config.yml has unknown keys, ignored: {}; {what}",
+                list_keys(&report.unknown_keys)
+            ),
+        });
+    }
+    if !report.invalid_keys.is_empty() {
+        logs.push(PostLoadLog {
+            level: LogLevel::Warn,
+            message: format!(
+                "config.yml has invalid values, the defaults are used: {}.{}",
+                list_keys(&report.invalid_keys),
+                if report.removed_keys.is_empty() && report.unknown_keys.is_empty() { saved.as_str() } else { "" }
+            ),
+        });
+    }
+    let missing = report.defaulted_keys.len().saturating_sub(report.invalid_keys.len());
+    if report.file_had_keys && missing > 0 {
+        let names: Vec<&str> = report
+            .defaulted_keys
+            .iter()
+            .filter(|k| !report.invalid_keys.contains(k))
+            .copied()
+            .collect();
+        logs.push(PostLoadLog {
+            level: LogLevel::Info,
+            message: format!("config.yml: missing keys, the defaults are used: {}", list_keys(&names)),
+        });
+    }
+    if report.migration.migrated {
+        logs.push(PostLoadLog {
+            level: LogLevel::Info,
+            message: format!(
+                "config.yml: moved {} keys of an older SkinsRestorer layout to their current names",
+                report.migration.logs.len()
+            ),
+        });
+    }
+    logs
+}
+
+fn list_keys<S: AsRef<str>>(keys: &[S]) -> String {
+    let mut out: Vec<&str> = keys.iter().take(NOTICE_LIST_MAX).map(AsRef::as_ref).collect();
+    let rest = keys.len().saturating_sub(NOTICE_LIST_MAX);
+    let more = format!("and {rest} more");
+    if rest > 0 {
+        out.push(&more);
+    }
+    out.join(", ")
+}
+
+/// Log severity emitted by [`apply_post_load_corrections`] and [`load_notices`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
     Debug,
     Info,
     Warn,
+    Error,
 }
 
 /// A single diagnostic log message produced by [`apply_post_load_corrections`].
@@ -567,10 +605,11 @@ impl Config {
     ///
     /// - Syntactically broken YAML returns `Err(ConfigError)`.
     /// - Empty or comment-only YAML parses as an empty mapping → all defaults + `needs_rewrite = true`.
-    /// - Migrations (v14 layout, `database.enabled`/`MySQL.Enabled`, `customGUI.*`) run on the
-    ///   parsed YAML tree before reading properties.
+    /// - Migrations (v14 layout, `customGUI.*`) run on the parsed YAML tree before reading
+    ///   properties.
     /// - Missing keys or invalid types fall back to defaults and set `needs_rewrite = true`.
     /// - Capped integers clamp silently and count as valid (do NOT set `needs_rewrite`).
+    /// - Removed settings ([`REMOVED_KEYS`]) set `needs_rewrite`; unknown keys are only reported.
     pub fn parse(yaml_text: &str) -> Result<(Self, ParseReport), ConfigError> {
         let docs = YamlLoader::load_from_str(yaml_text).map_err(|e| ConfigError {
             message: e.to_string(),
@@ -586,11 +625,14 @@ impl Config {
             }
         };
 
+        let file_had_keys = matches!(&root, Yaml::Hash(map) if !map.is_empty());
         let migration = migrate_yaml(&mut root);
         let mut report = ParseReport {
             needs_rewrite: migration.migrated,
-            defaulted_keys: Vec::new(),
+            file_had_keys,
+            requested_storage: requested_storage(&root),
             migration,
+            ..ParseReport::default()
         };
 
         let d = Self::default();
@@ -622,54 +664,7 @@ impl Config {
                     &mut report,
                 ),
             },
-            database: DatabaseConfig {
-                db_type: read_enum(
-                    &root,
-                    "database.type",
-                    d.database.db_type,
-                    DatabaseType::parse_str,
-                    &mut report,
-                ),
-                host: read_string(&root, "database.host", d.database.host, &mut report),
-                port: read_capped_int(
-                    &root,
-                    "database.port",
-                    d.database.port,
-                    1,
-                    65535,
-                    &mut report,
-                ),
-                database: read_string(&root, "database.database", d.database.database, &mut report),
-                username: read_string(&root, "database.username", d.database.username, &mut report),
-                password: read_string(&root, "database.password", d.database.password, &mut report),
-                max_pool_size: read_capped_int(
-                    &root,
-                    "database.maxPoolSize",
-                    d.database.max_pool_size,
-                    1,
-                    1000,
-                    &mut report,
-                ),
-                table_prefix: read_string(
-                    &root,
-                    "database.tablePrefix",
-                    d.database.table_prefix,
-                    &mut report,
-                ),
-                connection_options: read_string(
-                    &root,
-                    "database.connectionOptions",
-                    d.database.connection_options,
-                    &mut report,
-                ),
-            },
             commands: CommandsConfig {
-                force_default_permissions: read_bool(
-                    &root,
-                    "commands.forceDefaultPermissions",
-                    d.commands.force_default_permissions,
-                    &mut report,
-                ),
                 skin_change_cooldown: read_capped_int(
                     &root,
                     "commands.skinChangeCooldown",
@@ -927,43 +922,7 @@ impl Config {
                     &mut report,
                 ),
             },
-            proxy: ProxyConfig {
-                not_allowed_command_servers: NotAllowedCommandServersConfig {
-                    enabled: read_bool(
-                        &root,
-                        "proxy.notAllowedCommandServers.enabled",
-                        d.proxy.not_allowed_command_servers.enabled,
-                        &mut report,
-                    ),
-                    if_no_server_block_command: read_bool(
-                        &root,
-                        "proxy.notAllowedCommandServers.ifNoServerBlockCommand",
-                        d.proxy
-                            .not_allowed_command_servers
-                            .if_no_server_block_command,
-                        &mut report,
-                    ),
-                    allow_list: read_bool(
-                        &root,
-                        "proxy.notAllowedCommandServers.allowList",
-                        d.proxy.not_allowed_command_servers.allow_list,
-                        &mut report,
-                    ),
-                    list: read_string_list(
-                        &root,
-                        "proxy.notAllowedCommandServers.list",
-                        d.proxy.not_allowed_command_servers.list,
-                        &mut report,
-                    ),
-                },
-            },
             server: ServerConfig {
-                resource_pack_fix: read_bool(
-                    &root,
-                    "server.resourcePackFix",
-                    d.server.resource_pack_fix,
-                    &mut report,
-                ),
                 dismount_player_on_skin_update: read_bool(
                     &root,
                     "server.dismountPlayerOnSkinUpdate",
@@ -1002,12 +961,6 @@ impl Config {
                         "server.proxyMode.detection",
                         d.server.proxy_mode.detection,
                         ProxyMode::parse_str,
-                        &mut report,
-                    ),
-                    api: read_bool(
-                        &root,
-                        "server.proxyMode.api",
-                        d.server.proxy_mode.api,
                         &mut report,
                     ),
                 },
@@ -1071,18 +1024,6 @@ impl Config {
                     d.advanced.disable_on_join_skins,
                     &mut report,
                 ),
-                enable_paper_join_listener: read_bool(
-                    &root,
-                    "advanced.enablePaperJoinListener",
-                    d.advanced.enable_paper_join_listener,
-                    &mut report,
-                ),
-                teleport_refresh: read_bool(
-                    &root,
-                    "advanced.teleportRefresh",
-                    d.advanced.teleport_refresh,
-                    &mut report,
-                ),
                 no_connections: read_bool(
                     &root,
                     "advanced.noConnections",
@@ -1130,17 +1071,81 @@ impl Config {
             },
         };
 
+        let mut removed = Vec::new();
+        let mut unknown = Vec::new();
+        classify_keys(&root, "", &report.read_keys, &mut removed, &mut unknown);
+        if !removed.is_empty() {
+            report.needs_rewrite = true;
+        }
+        report.removed_keys = removed;
+        report.unknown_keys = unknown;
+
         Ok((cfg, report))
     }
 }
 
-/// Apply SkinsRestorer's 6 post-load in-memory corrections (`SRPlugin.revertSettings`, spec04 §9.1).
+/// The storage the file asks for, if it is a database (same precedence as the SkinsRestorer
+/// migration, spec04 §12.4: `database.enabled`, then `MySQL.Enabled`, then `database.type`).
+fn requested_storage(root: &Yaml) -> Option<&'static str> {
+    let flag = get_path(root, "database.enabled")
+        .and_then(Yaml::as_bool)
+        .or_else(|| get_path(root, "MySQL.Enabled").and_then(Yaml::as_bool));
+    if let Some(enabled) = flag {
+        return enabled.then_some("MYSQL");
+    }
+    let kind = get_path(root, "database.type").and_then(Yaml::as_str)?;
+    if kind.eq_ignore_ascii_case("MYSQL") {
+        Some("MYSQL")
+    } else if kind.eq_ignore_ascii_case("POSTGRESQL") {
+        Some("POSTGRESQL")
+    } else {
+        None
+    }
+}
+
+/// Walk the file and sort every key that is not read into removed settings and unknown keys.
+fn classify_keys(
+    node: &Yaml,
+    path: &str,
+    read: &[&'static str],
+    removed: &mut Vec<String>,
+    unknown: &mut Vec<String>,
+) {
+    if !path.is_empty() {
+        if read.contains(&path) {
+            return;
+        }
+        if let Some((name, section)) = REMOVED_KEYS
+            .iter()
+            .find(|(k, _)| path == *k || path.strip_prefix(k).is_some_and(|r| r.starts_with('.')))
+        {
+            let shown = if *section { format!("{name}.*") } else { (*name).to_string() };
+            if !removed.contains(&shown) {
+                removed.push(shown);
+            }
+            return;
+        }
+    }
+    match node {
+        // An empty mapping holds no value (the migration leaves the old parents of moved keys).
+        Yaml::Hash(map) => {
+            for (key, value) in map {
+                let key = yaml_to_scalar_string(key).unwrap_or_else(|| "?".to_string());
+                let child = if path.is_empty() { key } else { format!("{path}.{key}") };
+                classify_keys(value, &child, read, removed, unknown);
+            }
+        }
+        _ if path.is_empty() => {}
+        _ => unknown.push(path.to_string()),
+    }
+}
+
+/// Apply SkinsRestorer's post-load in-memory corrections (`SRPlugin.revertSettings`, spec04 §9.1).
+/// The `ForceDefaultPermissions` rule is gone with its option: Pumpkin registers default
+/// permissions itself, so Java always switched it off here.
 ///
 /// These changes are intentionally NOT written back to `config.yml`.
-pub fn apply_post_load_corrections(
-    config: &mut Config,
-    supports_default_permissions: bool,
-) -> Vec<PostLoadLog> {
+pub fn apply_post_load_corrections(config: &mut Config) -> Vec<PostLoadLog> {
     let mut logs = Vec::new();
 
     if config.storage.default_skins.enabled && config.storage.default_skins.list.is_empty() {
@@ -1170,21 +1175,6 @@ pub fn apply_post_load_corrections(
         config.commands.restrict_skin_urls.enabled = false;
     }
 
-    if config.commands.force_default_permissions {
-        if supports_default_permissions {
-            logs.push(PostLoadLog {
-                level: LogLevel::Debug,
-                message: "This platform supports default permissions, disabling ForceDefaultPermissions.".to_string(),
-            });
-            config.commands.force_default_permissions = false;
-        } else {
-            logs.push(PostLoadLog {
-                level: LogLevel::Info,
-                message: "ForceDefaultPermissions is enabled, all players will have default permissions.".to_string(),
-            });
-        }
-    }
-
     if config.commands.per_skin_permissions
         && !CONSENT_MESSAGE.eq_ignore_ascii_case(&config.commands.per_skin_permissions_consent)
     {
@@ -1205,16 +1195,26 @@ pub fn apply_post_load_corrections(
 // YAML extraction helpers (spec04 §1.3 & §1.4)
 // ---------------------------------------------------------------------------
 
-fn mark_defaulted(report: &mut ParseReport, path: &'static str) {
+fn mark_defaulted(root: &Yaml, report: &mut ParseReport, path: &'static str) {
     report.needs_rewrite = true;
     report.defaulted_keys.push(path);
+    // A key that exists but was rejected is invalid, not missing.
+    if get_path(root, path).is_some() {
+        report.invalid_keys.push(path);
+    }
+}
+
+/// Look a key up and remember that it is read (the kept options, for [`classify_keys`]).
+fn lookup<'a>(root: &'a Yaml, path: &'static str, report: &mut ParseReport) -> Option<&'a Yaml> {
+    report.read_keys.push(path);
+    get_path(root, path)
 }
 
 fn read_bool(root: &Yaml, path: &'static str, default: bool, report: &mut ParseReport) -> bool {
-    match get_path(root, path) {
+    match lookup(root, path, report) {
         Some(Yaml::Boolean(b)) => *b,
         _ => {
-            mark_defaulted(report, path);
+            mark_defaulted(root, report, path);
             default
         }
     }
@@ -1236,10 +1236,10 @@ fn read_string(
     default: String,
     report: &mut ParseReport,
 ) -> String {
-    match get_path(root, path).and_then(yaml_to_scalar_string) {
+    match lookup(root, path, report).and_then(yaml_to_scalar_string) {
         Some(s) => s,
         None => {
-            mark_defaulted(report, path);
+            mark_defaulted(root, report, path);
             default
         }
     }
@@ -1280,10 +1280,10 @@ fn read_capped_int(
     max: i32,
     report: &mut ParseReport,
 ) -> i32 {
-    match get_path(root, path).and_then(yaml_to_i32_trunc) {
+    match lookup(root, path, report).and_then(yaml_to_i32_trunc) {
         Some(n) => n.clamp(min, max),
         None => {
-            mark_defaulted(report, path);
+            mark_defaulted(root, report, path);
             default
         }
     }
@@ -1295,11 +1295,11 @@ fn read_uncapped_int(
     default: i32,
     report: &mut ParseReport,
 ) -> i32 {
-    match get_path(root, path) {
+    match lookup(root, path, report) {
         Some(Yaml::Integer(i)) => match i32::try_from(*i) {
             Ok(n) => n,
             Err(_) => {
-                mark_defaulted(report, path);
+                mark_defaulted(root, report, path);
                 default
             }
         },
@@ -1314,11 +1314,11 @@ fn read_uncapped_int(
                     return t as i32;
                 }
             }
-            mark_defaulted(report, path);
+            mark_defaulted(root, report, path);
             default
         }
         _ => {
-            mark_defaulted(report, path);
+            mark_defaulted(root, report, path);
             default
         }
     }
@@ -1334,13 +1334,13 @@ fn read_enum<T, F>(
 where
     F: Fn(&str) -> Option<T>,
 {
-    match get_path(root, path)
+    match lookup(root, path, report)
         .and_then(Yaml::as_str)
         .and_then(parser)
     {
         Some(v) => v,
         None => {
-            mark_defaulted(report, path);
+            mark_defaulted(root, report, path);
             default
         }
     }
@@ -1352,13 +1352,13 @@ fn read_locale(
     default: LocaleTag,
     report: &mut ParseReport,
 ) -> LocaleTag {
-    match get_path(root, path)
+    match lookup(root, path, report)
         .and_then(yaml_to_scalar_string)
         .and_then(|s| parse_locale(&s))
     {
         Some(loc) => loc,
         None => {
-            mark_defaulted(report, path);
+            mark_defaulted(root, report, path);
             default
         }
     }
@@ -1370,8 +1370,8 @@ fn read_string_list(
     default: Vec<String>,
     report: &mut ParseReport,
 ) -> Vec<String> {
-    let Some(Yaml::Array(arr)) = get_path(root, path) else {
-        mark_defaulted(report, path);
+    let Some(Yaml::Array(arr)) = lookup(root, path, report) else {
+        mark_defaulted(root, report, path);
         return default;
     };
     let mut out = Vec::with_capacity(arr.len());
@@ -1384,7 +1384,7 @@ fn read_string_list(
         }
     }
     if had_error {
-        mark_defaulted(report, path);
+        mark_defaulted(root, report, path);
     }
     out
 }
@@ -1448,10 +1448,8 @@ mod tests {
         cfg.messages.console_locale = LocaleTag::new("tr", None);
         cfg.messages.disable_prefix = true;
         cfg.messages.date_format = "yyyy-MM-dd: 'HH:mm' #1\nline2".to_string();
-        cfg.database.db_type = DatabaseType::Postgresql;
-        cfg.database.port = 5432;
-        cfg.database.password = "true".to_string();
-        cfg.database.table_prefix = "123".to_string();
+        cfg.api.mineskin_api_key = "true".to_string();
+        cfg.pumpkin.transfer_host = "123".to_string();
         cfg.commands.skin_change_cooldown = 0;
         cfg.commands.per_skin_permissions_consent = CONSENT_MESSAGE.to_string();
         cfg.commands.disabled_skins.list = vec![
@@ -1484,7 +1482,14 @@ mod tests {
         let (cfg, report) = Config::parse("").expect("empty yaml is valid");
         assert_eq!(cfg, Config::default());
         assert!(report.needs_rewrite);
-        assert_eq!(report.defaulted_keys.len(), 81);
+        assert_eq!(report.defaulted_keys.len(), 63);
+        assert!(report.invalid_keys.is_empty());
+        assert!(!report.file_had_keys);
+        assert!(!report.backup_before_rewrite(), "an empty file is not worth a backup");
+        // a comment-only file is the same
+        let (_, r2) = Config::parse("# nothing here\n").expect("comment-only yaml is valid");
+        assert!(r2.needs_rewrite && !r2.backup_before_rewrite());
+        assert!(load_notices(&r2, true, None).is_empty(), "a new file needs no notice");
     }
 
     #[test]
@@ -1496,15 +1501,11 @@ mod tests {
     #[test]
     fn capped_ints_clamp_without_rewrite_and_reject_strings() {
         let mut yaml = Config::default().render();
-        yaml = yaml.replace("port: 3306", "port: 99999");
-        yaml = yaml.replace("maxPoolSize: 10", "maxPoolSize: 0");
         yaml = yaml.replace("skinChangeCooldown: 30", "skinChangeCooldown: -10");
         yaml = yaml.replace("skullGetCooldown: 30", "skullGetCooldown: 2.9");
         yaml = yaml.replace("transferPort: 25565", "transferPort: 70000");
 
         let (cfg, report) = Config::parse(&yaml).expect("valid yaml");
-        assert_eq!(cfg.database.port, 65535);
-        assert_eq!(cfg.database.max_pool_size, 1);
         assert_eq!(cfg.commands.skin_change_cooldown, 0);
         assert_eq!(cfg.commands.skull_get_cooldown, 2);
         assert_eq!(cfg.pumpkin.transfer_port, 65535);
@@ -1573,26 +1574,24 @@ storage:
     fn enum_parsing_case_insensitive_and_invalid_fallback() {
         let y = Config::default()
             .render()
-            .replace("type: FILE", "type: mysql")
             .replace("detection: AUTO", "detection: disabled")
             .replace("selfRefresh: TRANSFER", "selfRefresh: notice");
         let (c, r) = Config::parse(&y).expect("parse");
-        assert_eq!(c.database.db_type, DatabaseType::Mysql);
         assert_eq!(c.server.proxy_mode.detection, ProxyMode::Disabled);
         assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Notice);
         assert!(!r.needs_rewrite);
 
         let bad = Config::default()
             .render()
-            .replace("type: FILE", "type: SQLITE");
+            .replace("detection: AUTO", "detection: SOMETIMES");
         let (c2, r2) = Config::parse(&bad).expect("parse");
-        assert_eq!(c2.database.db_type, DatabaseType::File);
+        assert_eq!(c2.server.proxy_mode.detection, ProxyMode::Auto);
         assert!(r2.needs_rewrite);
-        assert!(r2.defaulted_keys.contains(&"database.type"));
+        assert_eq!(r2.invalid_keys, vec!["server.proxyMode.detection"]);
     }
 
     #[test]
-    fn post_load_corrections_all_six_rules() {
+    fn post_load_corrections_all_five_rules() {
         let mut cfg = Config::default();
         cfg.storage.default_skins.enabled = true;
         cfg.storage.default_skins.list.clear();
@@ -1600,48 +1599,38 @@ storage:
         cfg.commands.disabled_skins.list.clear();
         cfg.commands.restrict_skin_urls.enabled = true;
         cfg.commands.restrict_skin_urls.list.clear();
-        cfg.commands.force_default_permissions = true;
         cfg.commands.per_skin_permissions = true;
         cfg.commands.per_skin_permissions_consent = "nope".to_string();
         cfg.server.dismount_player_on_skin_update = false;
         cfg.server.remount_player_on_skin_update = true;
 
-        let logs = apply_post_load_corrections(&mut cfg, true);
+        let logs = apply_post_load_corrections(&mut cfg);
         assert!(!cfg.storage.default_skins.enabled);
         assert!(!cfg.commands.disabled_skins.enabled);
         assert!(!cfg.commands.restrict_skin_urls.enabled);
-        assert!(!cfg.commands.force_default_permissions);
         assert!(cfg.commands.per_skin_permissions); // warn only, not mutated
         assert!(!cfg.server.remount_player_on_skin_update);
-        assert_eq!(logs.len(), 5);
-        assert_eq!(logs[3].level, LogLevel::Debug);
-        assert_eq!(logs[4].level, LogLevel::Warn);
+        assert_eq!(logs.len(), 4);
+        assert!(logs.iter().all(|l| l.level == LogLevel::Warn));
 
-        // When platform does NOT support default permissions, stays true and logs Info
+        // The consent is compared case-insensitively; a default config logs nothing.
         let mut cfg2 = Config::default();
-        cfg2.commands.force_default_permissions = true;
         cfg2.commands.per_skin_permissions = true;
         cfg2.commands.per_skin_permissions_consent = "i will follow the rules".to_string();
-        let logs2 = apply_post_load_corrections(&mut cfg2, false);
-        assert!(cfg2.commands.force_default_permissions);
-        assert_eq!(logs2.len(), 1);
-        assert_eq!(logs2[0].level, LogLevel::Info);
+        assert!(apply_post_load_corrections(&mut cfg2).is_empty());
+        assert!(apply_post_load_corrections(&mut Config::default()).is_empty());
     }
 
     #[test]
-    fn migration_v14_all_39_keys_and_legacy_tables() {
+    fn migration_v14_layout_moves_kept_keys_and_reports_removed_ones() {
         let yaml = r#"
 Debug: true
 MySQL:
   Enabled: true
   Host: db.example.com
   Port: 3307
-  Database: skins_db
-  Username: skins_user
   Password: secret
-  ConnectionOptions: "sslMode=disable"
   SkinTable: LegacySkins
-  PlayerTable: LegacyPlayers
 SkinWithoutPerm: false
 SkinChangeCooldown: 45
 SkinErrorCooldown: 9
@@ -1657,8 +1646,6 @@ DisabledSkins:
     - blocked1
 NotAllowedCommandServers:
   Enabled: false
-  AllowList: true
-  IfNoServerBlockCommand: false
   List:
     - lobby
 CustomGUI:
@@ -1687,24 +1674,15 @@ EnablePaperJoinListener: false
         let (cfg, report) = Config::parse(yaml).expect("v14 migration must parse");
         assert!(report.migration.migrated);
         assert!(report.needs_rewrite);
+        assert!(report.backup_before_rewrite());
+        assert_eq!(report.requested_storage, Some("MYSQL"));
+        assert_eq!(
+            report.removed_keys,
+            vec!["MySQL.*", "SkinWithoutPerm", "NotAllowedCommandServers.*", "ResourcePackFix", "EnablePaperJoinListener"]
+        );
+        assert!(report.unknown_keys.is_empty(), "{:?}", report.unknown_keys);
 
         assert!(cfg.dev.debug);
-        assert_eq!(cfg.database.db_type, DatabaseType::Mysql);
-        assert_eq!(cfg.database.host, "db.example.com");
-        assert_eq!(cfg.database.port, 3307);
-        assert_eq!(cfg.database.database, "skins_db");
-        assert_eq!(cfg.database.username, "skins_user");
-        assert_eq!(cfg.database.password, "secret");
-        assert_eq!(cfg.database.connection_options, "sslMode=disable");
-        assert_eq!(
-            report.migration.legacy_skin_table.as_deref(),
-            Some("LegacySkins")
-        );
-        assert_eq!(
-            report.migration.legacy_player_table.as_deref(),
-            Some("LegacyPlayers")
-        );
-        assert!(!cfg.commands.force_default_permissions);
         assert_eq!(cfg.commands.skin_change_cooldown, 45);
         assert_eq!(cfg.commands.skin_error_cooldown, 9);
         assert!(cfg.storage.default_skins.enabled);
@@ -1712,14 +1690,6 @@ EnablePaperJoinListener: false
         assert_eq!(cfg.storage.default_skins.list, vec!["notch", "jeb"]);
         assert!(cfg.commands.disabled_skins.enabled);
         assert_eq!(cfg.commands.disabled_skins.list, vec!["blocked1"]);
-        assert!(!cfg.proxy.not_allowed_command_servers.enabled);
-        assert!(cfg.proxy.not_allowed_command_servers.allow_list);
-        assert!(
-            !cfg.proxy
-                .not_allowed_command_servers
-                .if_no_server_block_command
-        );
-        assert_eq!(cfg.proxy.not_allowed_command_servers.list, vec!["lobby"]);
         assert!(!cfg.gui.custom.enabled);
         assert!(cfg.gui.custom.only_show_list);
         assert_eq!(cfg.gui.custom.list, vec!["hero"]);
@@ -1728,35 +1698,37 @@ EnablePaperJoinListener: false
         assert!(!cfg.login.no_skin_if_login_canceled);
         assert!(cfg.login.always_apply_premium);
         assert!(cfg.commands.restrict_skin_urls.enabled);
-        assert_eq!(
-            cfg.commands.restrict_skin_urls.list,
-            vec!["https://example.com"]
-        );
+        assert_eq!(cfg.commands.restrict_skin_urls.list, vec!["https://example.com"]);
         assert_eq!(cfg.api.mineskin_api_key, "ms_key_123");
-        assert!(!cfg.server.resource_pack_fix);
         assert!(!cfg.server.dismount_player_on_skin_update);
         assert!(!cfg.server.remount_player_on_skin_update);
         assert!(cfg.server.dismount_passengers_on_skin_update);
         assert!(cfg.advanced.disable_on_join_skins);
         assert!(cfg.storage.disallow_auto_update_skin);
-        assert!(!cfg.advanced.enable_paper_join_listener);
+        assert_rewrite_is_final(&cfg);
     }
 
     #[test]
-    fn migration_database_enabled_overrides_existing_type_and_precedes_mysql_enabled() {
-        // database.enabled: false overrides database.type: MYSQL and wins over MySQL.Enabled: true
-        let yaml = r#"
-database:
-  type: MYSQL
-  enabled: false
-MySQL:
-  Enabled: true
-  SkinTable: IgnoredWhenFile
-"#;
-        let (cfg, report) = Config::parse(yaml).expect("parse");
-        assert!(report.migration.migrated);
-        assert_eq!(cfg.database.db_type, DatabaseType::File);
-        assert_eq!(report.migration.legacy_skin_table, None);
+    fn requested_storage_follows_the_java_precedence() {
+        let cases: [(&str, Option<&str>); 9] = [
+            ("database:\n  type: FILE", None),
+            ("database:\n  type: mysql", Some("MYSQL")),
+            ("database:\n  type: PostgreSQL", Some("POSTGRESQL")),
+            ("database:\n  type: SQLITE", None),
+            ("storage:\n  type: MYSQL", None), // not a SkinsRestorer key: an unknown key, see below
+            // database.enabled overrides database.type and wins over MySQL.Enabled
+            ("database:\n  type: MYSQL\n  enabled: false\nMySQL:\n  Enabled: true", None),
+            ("database:\n  type: FILE\n  enabled: true", Some("MYSQL")),
+            ("MySQL:\n  Enabled: true", Some("MYSQL")),
+            ("MySQL:\n  Enabled: false\ndatabase:\n  type: POSTGRESQL", None),
+        ];
+        for (yaml, want) in cases {
+            let (cfg, report) = Config::parse(yaml).expect(yaml);
+            assert_eq!(report.requested_storage, want, "{yaml}");
+            assert_eq!(cfg, Config::default(), "{yaml}");
+        }
+        let (_, r) = Config::parse("storage:\n  type: MYSQL").expect("parse");
+        assert_eq!(r.unknown_keys, vec!["storage.type"]);
     }
 
     #[test]
@@ -1796,15 +1768,6 @@ dev:
         type Check = Box<dyn Fn(&Config) -> bool>;
         let cases: Vec<(&str, &str, Check)> = vec![
             ("Debug", "Debug: true", Box::new(|c| c.dev.debug)),
-            ("MySQL.Host", "MySQL:\n  Host: h.test", Box::new(|c| c.database.host == "h.test")),
-            ("MySQL.Port", "MySQL:\n  Port: 4406", Box::new(|c| c.database.port == 4406)),
-            ("MySQL.Database", "MySQL:\n  Database: d.test", Box::new(|c| c.database.database == "d.test")),
-            ("MySQL.Username", "MySQL:\n  Username: u.test", Box::new(|c| c.database.username == "u.test")),
-            ("MySQL.Password", "MySQL:\n  Password: p.test", Box::new(|c| c.database.password == "p.test")),
-            ("MySQL.ConnectionOptions", "MySQL:\n  ConnectionOptions: opt=1", Box::new(|c| c.database.connection_options == "opt=1")),
-            ("database.enabled", "database:\n  enabled: true", Box::new(|c| c.database.db_type == DatabaseType::Mysql)),
-            ("MySQL.Enabled", "MySQL:\n  Enabled: true", Box::new(|c| c.database.db_type == DatabaseType::Mysql)),
-            ("SkinWithoutPerm", "SkinWithoutPerm: false", Box::new(|c| !c.commands.force_default_permissions)),
             ("SkinChangeCooldown", "SkinChangeCooldown: 77", Box::new(|c| c.commands.skin_change_cooldown == 77)),
             ("SkinErrorCooldown", "SkinErrorCooldown: 12", Box::new(|c| c.commands.skin_error_cooldown == 12)),
             ("DefaultSkins.Enabled", "DefaultSkins:\n  Enabled: true", Box::new(|c| c.storage.default_skins.enabled)),
@@ -1812,10 +1775,6 @@ dev:
             ("DefaultSkins.Names", "DefaultSkins:\n  Names:\n    - a.skin", Box::new(|c| c.storage.default_skins.list == vec!["a"])),
             ("DisabledSkins.Enabled", "DisabledSkins:\n  Enabled: true", Box::new(|c| c.commands.disabled_skins.enabled)),
             ("DisabledSkins.Names", "DisabledSkins:\n  Names:\n    - bad", Box::new(|c| c.commands.disabled_skins.list == vec!["bad"])),
-            ("NotAllowedCommandServers.Enabled", "NotAllowedCommandServers:\n  Enabled: false", Box::new(|c| !c.proxy.not_allowed_command_servers.enabled)),
-            ("NotAllowedCommandServers.AllowList", "NotAllowedCommandServers:\n  AllowList: true", Box::new(|c| c.proxy.not_allowed_command_servers.allow_list)),
-            ("NotAllowedCommandServers.IfNoServerBlockCommand", "NotAllowedCommandServers:\n  IfNoServerBlockCommand: false", Box::new(|c| !c.proxy.not_allowed_command_servers.if_no_server_block_command)),
-            ("NotAllowedCommandServers.List", "NotAllowedCommandServers:\n  List:\n    - hub", Box::new(|c| c.proxy.not_allowed_command_servers.list == vec!["hub"])),
             ("CustomGUI.Enabled", "CustomGUI:\n  Enabled: false", Box::new(|c| !c.gui.custom.enabled)),
             ("CustomGUI.ShowOnlyCustomGUI", "CustomGUI:\n  ShowOnlyCustomGUI: true", Box::new(|c| c.gui.custom.only_show_list)),
             ("CustomGUI.Names", "CustomGUI:\n  Names:\n    - s1", Box::new(|c| c.gui.custom.list == vec!["s1"])),
@@ -1826,24 +1785,257 @@ dev:
             ("RestrictSkinUrls.Enabled", "RestrictSkinUrls:\n  Enabled: true", Box::new(|c| c.commands.restrict_skin_urls.enabled)),
             ("RestrictSkinUrls.List", "RestrictSkinUrls:\n  List:\n    - https://x.example", Box::new(|c| c.commands.restrict_skin_urls.list == vec!["https://x.example"])),
             ("MineskinAPIKey", "MineskinAPIKey: k999", Box::new(|c| c.api.mineskin_api_key == "k999")),
-            ("ResourcePackFix", "ResourcePackFix: false", Box::new(|c| !c.server.resource_pack_fix)),
             ("DismountPlayerOnSkinUpdate", "DismountPlayerOnSkinUpdate: false", Box::new(|c| !c.server.dismount_player_on_skin_update)),
             ("RemountPlayerOnSkinUpdate", "RemountPlayerOnSkinUpdate: false", Box::new(|c| !c.server.remount_player_on_skin_update)),
             ("DismountPassengersOnSkinUpdate", "DismountPassengersOnSkinUpdate: true", Box::new(|c| c.server.dismount_passengers_on_skin_update)),
             ("DisableOnJoinSkins", "DisableOnJoinSkins: true", Box::new(|c| c.advanced.disable_on_join_skins)),
             ("DisallowAutoUpdateSkin", "DisallowAutoUpdateSkin: true", Box::new(|c| c.storage.disallow_auto_update_skin)),
-            ("EnablePaperJoinListener", "EnablePaperJoinListener: false", Box::new(|c| !c.advanced.enable_paper_join_listener)),
             ("customGUI.enabled", "customGUI:\n  enabled: false", Box::new(|c| !c.gui.custom.enabled)),
             ("customGUI.showOnlyCustomGUI", "customGUI:\n  showOnlyCustomGUI: true", Box::new(|c| c.gui.custom.only_show_list)),
             ("customGUI.list", "customGUI:\n  list:\n    - g1", Box::new(|c| c.gui.custom.list == vec!["g1"])),
         ];
 
-        assert_eq!(cases.len(), 41);
+        assert_eq!(cases.len(), 26);
         for (name, yaml, check) in cases {
             let (cfg, report) = Config::parse(yaml).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(report.migration.migrated, "key {name} should trigger migration");
             assert!(report.needs_rewrite, "key {name} should trigger rewrite");
             assert!(check(&cfg), "key {name} did not land in expected target field");
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Compatibility matrix (docs/port/config-audit.md, "Loading old files")
+    // ---------------------------------------------------------------------------------------
+
+    const SKINSRESTORER: &str = include_str!("fixtures/skinsrestorer.yml");
+    const PUMPKINSKINS_100: &str = include_str!("fixtures/pumpkinskins-1.0.0.yml");
+    const PUMPKINSKINS_101: &str = include_str!("fixtures/pumpkinskins-1.0.1.yml");
+
+    /// Every removed setting a SkinsRestorer 15 / PumpkinSkins 1.0.x file holds.
+    const ALL_REMOVED: [&str; 7] = [
+        "database.*",
+        "commands.forceDefaultPermissions",
+        "proxy.*",
+        "server.resourcePackFix",
+        "server.proxyMode.api",
+        "advanced.enablePaperJoinListener",
+        "advanced.teleportRefresh",
+    ];
+
+    /// The file written for `cfg` keeps every value and is never rewritten again.
+    fn assert_rewrite_is_final(cfg: &Config) {
+        let rendered = cfg.render();
+        let (again, report) = Config::parse(&rendered).expect("a rendered file parses");
+        assert_eq!(&again, cfg, "the rewrite must keep every value");
+        assert!(!report.needs_rewrite, "{report:?}");
+        assert!(report.removed_keys.is_empty() && report.unknown_keys.is_empty());
+        assert!(load_notices(&report, false, None).is_empty());
+    }
+
+    fn levels(logs: &[PostLoadLog]) -> Vec<LogLevel> {
+        logs.iter().map(|l| l.level).collect()
+    }
+
+    #[test]
+    fn rendered_file_holds_exactly_the_kept_keys() {
+        let rendered = Config::default().render();
+        let (_, report) = Config::parse(&rendered).expect("parse");
+        assert_eq!(report.kept_keys().len(), 63);
+        assert!(report.removed_keys.is_empty());
+        assert!(report.unknown_keys.is_empty(), "{:?}", report.unknown_keys);
+        // no kept key is also listed as removed
+        for key in report.kept_keys() {
+            assert!(
+                !REMOVED_KEYS.iter().any(|(r, _)| key == r || key.starts_with(&format!("{r}."))),
+                "{key}"
+            );
+        }
+        // every kept key is really in the file (classification sees no unknown leaf, and the
+        // empty parse reports all of them missing)
+        let (_, empty) = Config::parse("").expect("parse");
+        assert_eq!(empty.defaulted_keys, report.kept_keys());
+    }
+
+    #[test]
+    fn rendered_file_has_no_java_only_text() {
+        let rendered = Config::default().render();
+        for banned in [
+            "SkinsRestorer config", "database", "MySQL", "POSTGRESQL", "Spigot", "Paper", "Bukkit API",
+            "BungeeCord plugin", "bStats", "AuthMe", "SkinSystem", "Arclight", "hybrid", "dump",
+            "skinsrestorer.net", "plugins/SkinsRestorer", "javadoc", "docs.oracle.com",
+            "notAllowedCommandServers", "forceDefaultPermissions", "resourcePackFix", "teleportRefresh",
+            "enablePaperJoinListener", "skinsrestorer.",
+        ] {
+            assert!(!rendered.contains(banned), "rendered config.yml still mentions {banned:?}");
+        }
+        assert!(rendered.contains("PumpkinSkins"));
+        assert!(rendered.lines().count() < 260, "{} lines", rendered.lines().count());
+    }
+
+    #[test]
+    fn skinsrestorer_file_with_mysql_loads_with_one_line_per_problem() {
+        let (cfg, report) = Config::parse(SKINSRESTORER).expect("a SkinsRestorer file loads");
+        assert_eq!(report.removed_keys, ALL_REMOVED);
+        assert!(report.unknown_keys.is_empty(), "{:?}", report.unknown_keys);
+        assert!(report.invalid_keys.is_empty(), "{:?}", report.invalid_keys);
+        assert_eq!(report.requested_storage, Some("MYSQL"));
+        // the pumpkin section is missing: defaults, and a rewrite with a backup
+        assert_eq!(
+            report.defaulted_keys,
+            vec!["pumpkin.selfRefresh", "pumpkin.transferHost", "pumpkin.transferPort", "pumpkin.limboWorld"]
+        );
+        assert!(report.needs_rewrite && report.backup_before_rewrite());
+
+        // the admin's values survive
+        assert_eq!(cfg.messages.locale, LocaleTag::new("fr", None));
+        assert_eq!(cfg.commands.skin_change_cooldown, 60);
+        assert_eq!(cfg.pumpkin, PumpkinConfig::default());
+
+        let logs = load_notices(&report, true, Some("config.yml.backup-1"));
+        assert_eq!(levels(&logs), vec![LogLevel::Error, LogLevel::Warn, LogLevel::Info]);
+        assert!(logs[0].message.contains("database.type MYSQL is not supported"));
+        assert!(logs[1].message.contains("database.*, commands.forceDefaultPermissions, proxy.*"));
+        assert!(logs[1].message.contains("were removed from the file"));
+        assert!(logs[1].message.contains("config.yml.backup-1"));
+        assert!(!logs.iter().any(|l| l.message.contains("S3cret")), "secrets never reach the log");
+        assert_rewrite_is_final(&cfg);
+    }
+
+    #[test]
+    fn pumpkinskins_1_0_0_file_keeps_its_values() {
+        let (cfg, report) = Config::parse(PUMPKINSKINS_100).expect("parse");
+        assert_eq!(report.removed_keys, ALL_REMOVED);
+        assert!(report.defaulted_keys.is_empty() && report.unknown_keys.is_empty());
+        assert_eq!(report.requested_storage, None);
+        assert!(report.needs_rewrite && report.backup_before_rewrite());
+        assert_eq!(cfg.pumpkin.self_refresh, SelfRefresh::Notice, "1.0.0 wrote NOTICE; it is kept");
+        let mut expected = Config::default();
+        expected.pumpkin.self_refresh = SelfRefresh::Notice;
+        assert_eq!(cfg, expected);
+        let logs = load_notices(&report, true, Some("config.yml.backup-1"));
+        assert_eq!(levels(&logs), vec![LogLevel::Warn], "{logs:?}");
+        assert_rewrite_is_final(&cfg);
+    }
+
+    #[test]
+    fn pumpkinskins_1_0_1_file_keeps_every_admin_value() {
+        let (cfg, report) = Config::parse(PUMPKINSKINS_101).expect("parse");
+        assert_eq!(report.removed_keys, ALL_REMOVED);
+        assert!(report.defaulted_keys.is_empty(), "{:?}", report.defaulted_keys);
+        assert!(report.unknown_keys.is_empty());
+        assert_eq!(report.requested_storage, None);
+
+        let mut e = Config::default();
+        e.messages.locale = LocaleTag::new("de", None);
+        e.messages.console_locale = LocaleTag::new("tr", None);
+        e.messages.date_format = "yyyy-MM-dd HH:mm".to_string();
+        e.commands.skin_change_cooldown = 12;
+        e.commands.disabled_skins = DisabledSkinsConfig { enabled: true, list: vec!["herobrine".to_string()] };
+        e.commands.per_skin_permissions_consent = CONSENT_MESSAGE.to_string();
+        e.commands.per_skin_permissions = true;
+        e.commands.max_history_length = 10;
+        e.gui.players.enabled = true;
+        e.storage.skin_expires_after = 99;
+        e.server.sound.value = "minecraft:block.note_block.pling, 0.5".to_string();
+        e.server.proxy_mode.detection = ProxyMode::Enabled;
+        e.login.always_apply_premium = true;
+        e.api.mineskin_api_key = "ms-0123456789abcdef".to_string();
+        e.api.ely_by_enabled = true;
+        e.advanced.no_connections = true;
+        e.dev.debug = true;
+        e.pumpkin = PumpkinConfig {
+            self_refresh: SelfRefresh::Notice,
+            transfer_host: "play.example.com".to_string(),
+            transfer_port: 25570,
+            limbo_world: "my_limbo".to_string(),
+        };
+        assert_eq!(cfg, e);
+        assert_rewrite_is_final(&cfg);
+    }
+
+    #[test]
+    fn unknown_keys_are_reported_but_never_cause_a_rewrite() {
+        let yaml = Config::default()
+            .render()
+            .replace("commands:\n", "commands:\n    skinChangeCooldwn: 5\n")
+            .replace("pumpkin:\n", "otherPlugin:\n    a: 1\n    b: [x]\npumpkin:\n");
+        let (cfg, report) = Config::parse(&yaml).expect("parse");
+        assert_eq!(cfg, Config::default());
+        assert_eq!(report.unknown_keys, vec!["commands.skinChangeCooldwn", "otherPlugin.a", "otherPlugin.b"]);
+        assert!(!report.needs_rewrite, "unknown keys alone must not rewrite the file on every start");
+        let logs = load_notices(&report, false, None);
+        assert_eq!(levels(&logs), vec![LogLevel::Warn]);
+        assert!(logs[0].message.contains("delete or correct them"));
+
+        // when the file is rewritten anyway (a missing key), they go to the backup
+        let yaml2 = yaml.replace("    debug: false\n", "");
+        let (cfg2, report2) = Config::parse(&yaml2).expect("parse");
+        assert!(report2.needs_rewrite && report2.backup_before_rewrite());
+        let logs2 = load_notices(&report2, true, Some("config.yml.backup-7"));
+        assert_eq!(levels(&logs2), vec![LogLevel::Warn, LogLevel::Info]);
+        assert!(logs2[0].message.contains("removed from the file. The previous file is saved as config.yml.backup-7"));
+        assert!(logs2[1].message.contains("dev.debug"));
+        assert_rewrite_is_final(&cfg2);
+    }
+
+    #[test]
+    fn wrong_types_fall_back_and_are_backed_up() {
+        let yaml = Config::default()
+            .render()
+            .replace("skinChangeCooldown: 30", "skinChangeCooldown: soon")
+            .replace("    noConnections: false", "    noConnections: 'no'")
+            .replace("        - steve\n", "        - steve\n        - {a: 1}\n");
+        let (cfg, report) = Config::parse(&yaml).expect("parse");
+        assert_eq!(cfg.commands.skin_change_cooldown, 30);
+        assert!(!cfg.advanced.no_connections);
+        assert_eq!(cfg.commands.disabled_skins.list, vec!["steve", "owner"], "valid items are kept");
+        assert_eq!(
+            report.invalid_keys,
+            vec!["commands.skinChangeCooldown", "commands.disabledSkins.list", "advanced.noConnections"]
+        );
+        assert_eq!(report.defaulted_keys, report.invalid_keys, "nothing is missing");
+        assert!(report.needs_rewrite && report.backup_before_rewrite());
+        let logs = load_notices(&report, true, Some("b"));
+        assert_eq!(levels(&logs), vec![LogLevel::Warn]);
+        assert!(logs[0].message.contains("saved as b"));
+
+        // a section that is a scalar: its keys are missing and the scalar is an unknown leaf
+        let (c2, r2) = Config::parse("messages: 5\n").expect("parse");
+        assert_eq!(c2.messages, MessagesConfig::default());
+        assert_eq!(r2.unknown_keys, vec!["messages"]);
+        assert!(r2.backup_before_rewrite());
+
+        // a removed section that is empty or a scalar is still recognised
+        let (_, r3) = Config::parse("proxy: {}\ndatabase: off\n").expect("parse");
+        assert_eq!(r3.removed_keys, vec!["proxy.*", "database.*"]);
+        assert!(r3.unknown_keys.is_empty());
+
+        // not a mapping at all: an error, so the caller quarantines the file (rule R6)
+        assert!(Config::parse("just a string").is_err());
+    }
+
+    #[test]
+    fn a_file_with_a_few_keys_is_completed_and_backed_up() {
+        let yaml = "# my notes\ncommands:\n  skinChangeCooldown: 5\npumpkin:\n  selfRefresh: NOTICE\n";
+        let (cfg, report) = Config::parse(yaml).expect("parse");
+        assert_eq!(cfg.commands.skin_change_cooldown, 5);
+        assert_eq!(cfg.pumpkin.self_refresh, SelfRefresh::Notice);
+        assert_eq!(report.defaulted_keys.len(), 61);
+        assert!(report.invalid_keys.is_empty());
+        assert!(report.needs_rewrite && report.backup_before_rewrite(), "the admin's comments go to the backup");
+        let logs = load_notices(&report, true, Some("b"));
+        assert_eq!(levels(&logs), vec![LogLevel::Info]);
+        assert!(logs[0].message.ends_with("and 49 more"), "{}", logs[0].message);
+        assert_rewrite_is_final(&cfg);
+    }
+
+    #[test]
+    fn notices_when_the_backup_failed_and_the_file_stays() {
+        let (_, report) = Config::parse(PUMPKINSKINS_100).expect("parse");
+        let logs = load_notices(&report, false, None);
+        assert_eq!(levels(&logs), vec![LogLevel::Warn]);
+        assert!(logs[0].message.contains("are ignored"));
+        assert!(!logs[0].message.contains("saved as"));
     }
 }

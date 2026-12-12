@@ -51,7 +51,6 @@ pub enum Perm {
     SrApplySkin,
     SrCreateCustom,
     SrPurgeOldData,
-    SrDump,
     BypassCooldown,
     BypassDisabled,
     OwnSkin,
@@ -86,7 +85,7 @@ macro_rules! row {
 }
 
 // Declaration order of `PermissionRegistry.java:25-60` (used by `/sr docs permissions`).
-const TABLE: [Row; 35] = [
+const TABLE: [Row; 34] = [
     row!(Skin, "command", PermissionCommand, Player),
     row!(Sr, "admincommand", PermissionAdmincommand, Admin),
     // Java quirk: SKULL uses the PERMISSION_COMMAND description (spec07 §2.3).
@@ -119,16 +118,15 @@ const TABLE: [Row; 35] = [
     row!(SrApplySkin, "admincommand.applyskin", PermissionAdmincommandApplyskin, Admin),
     row!(SrCreateCustom, "admincommand.createcustom", PermissionAdmincommandCreatecustom, Admin),
     row!(SrPurgeOldData, "admincommand.purgeolddata", PermissionAdmincommandPurgeolddata, None),
-    row!(SrDump, "admincommand.dump", PermissionAdmincommandDump, None),
     row!(BypassCooldown, "bypasscooldown", PermissionBypasscooldown, Admin),
     row!(BypassDisabled, "bypassdisabled", PermissionBypassdisabled, Admin),
     row!(OwnSkin, "ownskin", PermissionOwnskin, None),
 ];
 
 /// Every fixed node in declaration order.
-#[allow(clippy::indexing_slicing)] // const loop bounded by `TABLE.len()`, which is checked to equal 35
-pub const ALL: [Perm; 35] = {
-    let mut out = [Perm::Skin; 35];
+#[allow(clippy::indexing_slicing)] // const loop bounded by `TABLE.len()`, which is checked to equal 34
+pub const ALL: [Perm; 34] = {
+    let mut out = [Perm::Skin; 34];
     let mut i = 0;
     while i < TABLE.len() {
         out[i] = TABLE[i].perm;
@@ -374,15 +372,15 @@ mod tests {
         assert_eq!(Perm::SkinSet.default(), PermDefault::Everyone);
         assert_eq!(Perm::SkinSetOther.default(), PermDefault::Op);
         // ungrouped nodes are for operators
-        for p in [Perm::Skull, Perm::SrReload, Perm::SrPurgeOldData, Perm::SrDump, Perm::OwnSkin] {
+        for p in [Perm::Skull, Perm::SrReload, Perm::SrPurgeOldData, Perm::OwnSkin] {
             assert_eq!(p.group(), Group::None);
             assert_eq!(p.default(), PermDefault::Op);
         }
-        assert_eq!(ALL.len(), 35);
+        assert_eq!(ALL.len(), 34);
         let mut nodes = all_nodes();
         nodes.sort();
         nodes.dedup();
-        assert_eq!(nodes.len(), 35, "every node is unique");
+        assert_eq!(nodes.len(), 34, "every node is unique");
     }
 
     #[test]

@@ -5,7 +5,6 @@
 //! resuming on [`http::HttpEvent`] responses or transport errors.
 
 pub mod batch;
-pub mod dump;
 pub mod http;
 pub mod mineskin;
 pub mod mojang;
@@ -162,11 +161,6 @@ impl MetricsCounter {
 }
 
 pub use batch::{BatchCompletion, BatchPollOutput, BatchTicket, EnqueueResult, MojangBatchScheduler};
-pub use dump::{
-    DumpBuildInfo, DumpEnvironmentInfo, DumpInfo, DumpOsInfo, DumpPlatformInfo, DumpPluginEntry,
-    DumpPluginInfo, DumpStorageType, build_dump_plugin_info, build_dump_request,
-    config_to_redacted_json, parse_dump_response,
-};
 pub use http::{
     HttpEvent, HttpMethod, HttpRequest, HttpResponse, HttpStep, build_http_request,
     plugin_user_agent,

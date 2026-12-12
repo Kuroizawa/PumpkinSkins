@@ -1,4 +1,4 @@
-//! Build-time facts for `/sr dump` and `/sr status` (plan 06 A6): commit, branch, build time.
+//! Build-time facts for `/sr status` (plan 06 A6): commit, branch, build time.
 //! Everything falls back to `unknown` when `git` or the repository is not there (for example in
 //! the copied tree of the bot tests).
 

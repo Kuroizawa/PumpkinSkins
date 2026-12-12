@@ -23,7 +23,6 @@ use pumpkin_plugin_api::events_wit::PlayerCustomPayloadEventData;
 use pumpkin_plugin_api::{Context, ItemStack, Server};
 use skins_core::commands::run::json_to_component;
 use skins_core::commands::skull::skull_profile_component;
-use skins_core::config::DatabaseType;
 use skins_core::gui::GuiActionPayload;
 use skins_core::model::SkinProperty;
 use skins_core::proxy::{
@@ -61,9 +60,7 @@ pub fn init(context: &Context) {
         error!("Failed to create proxy warning file: {e}");
     }
 
-    let Some((detection, api, db)) = with_core(|c| {
-        (c.cfg.server.proxy_mode.detection, c.cfg.server.proxy_mode.api, c.cfg.database.db_type)
-    }) else {
+    let Some(detection) = with_core(|c| c.cfg.server.proxy_mode.detection) else {
         return;
     };
     let mut warns = Vec::new();
@@ -81,9 +78,8 @@ pub fn init(context: &Context) {
     let api_file = marker("enableSkinStorageAPI.txt");
     if api_file {
         warn!("{WARN_PROXY_API_FILE}");
-    }
-    if (api_file || api) && db == DatabaseType::File {
-        // MySQL/PostgreSQL are DEFERRED (PARITY D6), so the storage is always a FILE here.
+        // The storage is always FILE on Pumpkin (no SQL driver) and `server.proxyMode.api` is not
+        // read any more: only the marker file can still ask for the proxy storage API.
         warn!("{WARN_PROXY_API_NO_DB}");
     }
     if let Err(e) = context.register_event_handler(Payload, EventPriority::Normal, false) {
@@ -168,6 +164,8 @@ pub fn send_gui_actions(server: &Server, uuid: Uuid, payloads: &[GuiActionPayloa
 fn send(player: &pumpkin_plugin_api::player::Player, bytes: &[u8]) {
     match player.as_java() {
         Some(java) => java.send_custom_payload(MESSAGE_CHANNEL, bytes),
-        None => debug!("No plugin message for a Bedrock player"),
+        // Bedrock players reach a Pumpkin backend on its own Bedrock listener, never through the
+        // Java proxy, so the proxy's SkinsRestorer does not know them (PARITY D15).
+        None => debug!("No plugin message for {}: no Java connection", player.get_name()),
     }
 }

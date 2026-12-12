@@ -55,8 +55,6 @@ impl Plugin for PumpkinSkins {
                 permissions::HTTP_OUTBOUND.into(),
                 permissions::FS_READ_DATA.into(),
                 permissions::FS_WRITE_DATA.into(),
-                // `/sr dump` reports the operating system (`server.get-sys-info`).
-                permissions::SYS_INFO_OS.into(),
             ],
         }
     }

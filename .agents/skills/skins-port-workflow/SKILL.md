@@ -59,8 +59,8 @@ description: Mandatory working rules for porting SkinsRestorer (Java) to the Pum
   project's MiniMessage renderer.
 - **R8 Players may be Bedrock or gone.** `player.as_java()` can be `None`; handles are fetched
   fresh by UUID, never cached across ticks.
-- **R9 Secrets.** The MineSkin API key and database passwords are never logged and are redacted
-  in `/sr dump`.
+- **R9 Secrets.** The MineSkin API key and database passwords are never logged and never sent
+  anywhere but to the service they belong to.
 - **R10 Stay inside your task.** No unrelated refactors; no new dependencies beyond the ones the
   plan names (every dependency must build for `wasm32-wasip2` and be GPL-3.0 compatible).
 - **R11 Never kill processes by name** (`pkill pumpkin` would take down other servers); track

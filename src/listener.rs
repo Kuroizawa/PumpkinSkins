@@ -13,6 +13,7 @@ use pumpkin_plugin_api::events_wit::{
     PlayerLeaveEventData, PlayerLoginEventData,
 };
 use pumpkin_plugin_api::{Context, Server};
+use skins_core::platform::{LoginRestart, login_restart, looks_like_bedrock};
 use skins_core::refresh::{LoginDecision, LoginPhase};
 use skins_core::storage::{GetSkinForPlayerMachine, StorageAdapter};
 use tracing::{debug, error, info};
@@ -41,24 +42,23 @@ pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
 /// is recorded when the login is not cancelled (and also when on-join skins are disabled), and the
 /// skin work is skipped when `advanced.disableOnJoinSkins` or (`login.noSkinIfLoginCanceled` and
 /// the login is cancelled). `true` = start the skin resolution.
-fn login_gate(server: &Server, uuid: Uuid, cancelled: bool) -> bool {
+fn login_gate(uuid: Uuid, cancelled: bool, has_online_properties: bool, is_bedrock: bool) -> bool {
     let Some((disabled, no_skin_if_canceled)) = with_core(|c| {
         (c.cfg.advanced.disable_on_join_skins, c.cfg.login.no_skin_if_login_canceled)
     }) else {
         return false;
     };
     if !cancelled {
-        // `hasOnlineProperties` is the server's online mode (WIT `server.is-online-mode`).
-        record_login(uuid, server.is_online_mode());
+        record_login(uuid, has_online_properties || is_bedrock);
     }
     !(disabled || (no_skin_if_canceled && cancelled))
 }
 
-/// `OfflineModeWarningService.recordLogin`: online profiles (and Bedrock players, the Floodgate
-/// rule) are never warned.
-fn record_login(uuid: Uuid, has_online_properties: bool) {
+/// `OfflineModeWarningService.recordLogin`: online profiles are never warned, and neither are
+/// Bedrock players (the warning is about Java launchers; PARITY D15).
+fn record_login(uuid: Uuid, no_warning: bool) {
     with_marks(|m| {
-        if has_online_properties {
+        if no_warning {
             m.pending_warnings.remove(&uuid);
         } else {
             m.pending_warnings.insert(uuid);
@@ -67,14 +67,22 @@ fn record_login(uuid: Uuid, has_online_properties: bool) {
 }
 
 /// E1: start the resolution for a connecting player (never waits).
-fn start_resolution(server: &Server, name: &str, uuid: Uuid, is_bedrock: bool) {
-    // E4: `isOnlineMode` from the server configuration (WIT `server.is-online-mode`).
-    let online = server.is_online_mode();
-    // spec09 §2.1 step 1: lazy legacy player migration.
-    let migrated = with_core(|c| {
-        c.adapter.set_now_secs(crate::util::now_secs());
-        c.adapter.migrate_legacy_player(name, uuid)
-    });
+///
+/// `online` is `hasOnlineProperties` (E4): a guess from the server's `online_mode` at the
+/// pre-login event, the login profile's `textures` at the login event (PARITY D15).
+fn start_resolution(server: &Server, name: &str, uuid: Uuid, online: bool, is_bedrock: bool) {
+    // spec09 §2.1 step 1: lazy legacy player migration. Legacy files are found by name; a name
+    // that is no plain file name (a Bedrock name in Bedrock offline mode is client-chosen) is
+    // not looked up.
+    let migrated = if skins_core::platform::is_plain_file_name(name) {
+        with_core(|c| {
+            c.adapter.set_now_secs(crate::util::now_secs());
+            c.adapter.migrate_legacy_player(name, uuid)
+        })
+    } else {
+        debug!("{name} is no plain file name: no legacy player migration");
+        None
+    };
     if let Some(Err(e)) = migrated {
         error!(
             "There was a bug while migrating a legacy player to the new format, contact us on Discord \
@@ -103,8 +111,17 @@ impl EventHandler<AsyncPlayerPreLoginEvent> for PreLogin {
         let _timer = crate::tick::HandlerTimer::start();
         match Uuid::parse_str(&event.player_uuid) {
             Ok(uuid) => {
-                if login_gate(&server, uuid, event.cancelled) {
-                    start_resolution(&server, &event.player_name, uuid, false);
+                // The event has no platform flag and no profile. A uuid that looks like a Bedrock
+                // one is left to the login event, which knows (PARITY D15).
+                if looks_like_bedrock(uuid, &event.player_name) {
+                    debug!("pre-login of {}: probably a Bedrock player, decided at login", event.player_name);
+                    return event;
+                }
+                // `hasOnlineProperties` is not known yet: the server's online mode is the guess,
+                // checked against the profile at the login event.
+                let online = server.is_online_mode();
+                if login_gate(uuid, event.cancelled, online, false) {
+                    start_resolution(&server, &event.player_name, uuid, online, false);
                 }
             }
             Err(e) => debug!("pre-login: bad uuid {}: {e}", event.player_uuid),
@@ -119,34 +136,31 @@ impl EventHandler<PlayerLoginEvent> for Login {
         let _timer = crate::tick::HandlerTimer::start();
         let uuid = to_uuid(event.player.get_id());
         let name = event.player.get_name();
-        let is_bedrock = event.player.as_java().is_none();
-        if is_bedrock {
-            // Floodgate rule (spec02 §8.4 step 2, spec09 §1.11): a Bedrock player never gets the
-            // premium/default lookups and no offline-mode warning. The pre-login handler could
-            // not know (the event has no platform flag, the Bedrock uuid is a Microsoft id), so
-            // its job is stopped here and the Floodgate-style resolution (an explicitly stored
-            // skin only) replaces it.
+        // PARITY D15: `as_bedrock()`, not "no Java connection" (simulated players have neither).
+        let is_bedrock = event.player.as_bedrock().is_some();
+        // Bukkit's `hasOnlineProperties`: the profile came with a skin (Mojang, or forwarded by a
+        // Velocity / BungeeCord proxy). A Bedrock profile never has one.
+        let online = !is_bedrock && event.player.get_skin().is_some();
+        let started = with_marks(|m| {
+            m.bedrock.insert(uuid, is_bedrock);
+            m.login.contains_key(&uuid)
+        });
+        let decision = login_restart(is_bedrock, started, server.is_online_mode(), online);
+        if decision == LoginRestart::Restart {
+            if started {
+                debug!("login of {name}: resolving again (bedrock={is_bedrock}, online properties={online})");
+            }
             jobs::cancel_login(uuid);
             with_marks(|m| {
                 m.pending_warnings.remove(&uuid);
                 m.login.remove(&uuid);
                 m.login_ts.remove(&uuid);
             });
-            if !login_gate(&server, uuid, event.cancelled) {
-                return event;
+            if login_gate(uuid, event.cancelled, online, is_bedrock) {
+                start_resolution(&server, &name, uuid, online, is_bedrock);
             }
-            with_marks(|m| m.pending_warnings.remove(&uuid));
-            start_resolution(&server, &name, uuid, true);
         }
-        let mut phase = with_marks(|m| m.login.remove(&uuid));
-        if phase.is_none() && !is_bedrock {
-            // The pre-login handler did not run (plugin loaded late): resolve now.
-            if login_gate(&server, uuid, event.cancelled) {
-                start_resolution(&server, &name, uuid, false);
-            }
-            phase = with_marks(|m| m.login.remove(&uuid));
-        }
-        let Some(phase) = phase else { return event };
+        let Some(phase) = with_marks(|m| m.login.remove(&uuid)) else { return event };
         // A login cancelled by another plugin with `noSkinIfLoginCanceled` does no skin work.
         let skip = event.cancelled
             && with_core(|c| c.cfg.login.no_skin_if_login_canceled).unwrap_or(true);
@@ -158,7 +172,9 @@ impl EventHandler<PlayerLoginEvent> for Login {
         with_marks(|m| m.login.insert(uuid, next));
         match decision {
             LoginDecision::ApplyNow(property) => {
-                // E2: before the join broadcast nobody holds a tab entry: no refresh needed.
+                // E2: before the join broadcast nobody holds a tab entry: no refresh needed. For a
+                // Bedrock player this is the one moment Java viewers get the skin without a
+                // refresh (PARITY D15).
                 apply::set_property(&event.player, &property);
                 info!(
                     "LOGIN-APPLY {name} value={} signed={}",
@@ -213,6 +229,7 @@ impl EventHandler<PlayerLeaveEvent> for Leave {
         let uuid = to_uuid(event.player.get_id());
         crate::gui::forget(uuid);
         let hide = with_marks(|m| {
+            m.bedrock.remove(&uuid);
             m.pending_warnings.remove(&uuid);
             m.login.remove(&uuid);
             m.login_ts.remove(&uuid);

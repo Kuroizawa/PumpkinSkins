@@ -1,4 +1,4 @@
-//! Complete 190-variant SkinsRestorer message catalogue (`Message.java`, spec07 §3 & §7).
+//! Complete 185-variant message catalogue (`Message.java`, spec07 §3 & §7).
 
 /// Every translatable message key in exact `Message.java` / `locale.json` order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,7 +31,6 @@ pub enum Message {
     HelpSrApplySkin,
     HelpSrCreateCustom,
     HelpSrPurgeOldData,
-    HelpSrDump,
     HelpSkull,
     HelpSkullHelp,
     HelpSkullGet,
@@ -108,9 +107,6 @@ pub enum Message {
     AdmincommandInfoGeneric,
     AdmincommandPurgeolddataSuccess,
     AdmincommandPurgeolddataError,
-    AdmincommandDumpUploading,
-    AdmincommandDumpSuccess,
-    AdmincommandDumpError,
     CommandServerNotAllowedMessage,
     CommandUnknownPlayer,
     CommandNoTargetsSupplied,
@@ -150,7 +146,6 @@ pub enum Message {
     PermissionAdmincommandApplyskin,
     PermissionAdmincommandCreatecustom,
     PermissionAdmincommandPurgeolddata,
-    PermissionAdmincommandDump,
     PermissionAdmincommandSkull,
     PermissionAdmincommandSkullGet,
     PermissionAdmincommandSkullGetUrl,
@@ -196,8 +191,8 @@ pub enum Message {
 }
 
 impl Message {
-    /// All 190 message variants in exact `Message.java` order.
-    pub const ALL: [Self; 190] = [
+    /// All 185 message variants in `Message.java` order (the five dump keys are removed).
+    pub const ALL: [Self; 185] = [
         Self::PrefixFormat,
         Self::HelpSkin,
         Self::HelpSkins,
@@ -226,7 +221,6 @@ impl Message {
         Self::HelpSrApplySkin,
         Self::HelpSrCreateCustom,
         Self::HelpSrPurgeOldData,
-        Self::HelpSrDump,
         Self::HelpSkull,
         Self::HelpSkullHelp,
         Self::HelpSkullGet,
@@ -303,9 +297,6 @@ impl Message {
         Self::AdmincommandInfoGeneric,
         Self::AdmincommandPurgeolddataSuccess,
         Self::AdmincommandPurgeolddataError,
-        Self::AdmincommandDumpUploading,
-        Self::AdmincommandDumpSuccess,
-        Self::AdmincommandDumpError,
         Self::CommandServerNotAllowedMessage,
         Self::CommandUnknownPlayer,
         Self::CommandNoTargetsSupplied,
@@ -345,7 +336,6 @@ impl Message {
         Self::PermissionAdmincommandApplyskin,
         Self::PermissionAdmincommandCreatecustom,
         Self::PermissionAdmincommandPurgeolddata,
-        Self::PermissionAdmincommandDump,
         Self::PermissionAdmincommandSkull,
         Self::PermissionAdmincommandSkullGet,
         Self::PermissionAdmincommandSkullGetUrl,
@@ -422,7 +412,6 @@ impl Message {
             Self::HelpSrApplySkin => "skinsrestorer.help_sr_apply_skin",
             Self::HelpSrCreateCustom => "skinsrestorer.help_sr_create_custom",
             Self::HelpSrPurgeOldData => "skinsrestorer.help_sr_purge_old_data",
-            Self::HelpSrDump => "skinsrestorer.help_sr_dump",
             Self::HelpSkull => "skinsrestorer.help_skull",
             Self::HelpSkullHelp => "skinsrestorer.help_skull_help",
             Self::HelpSkullGet => "skinsrestorer.help_skull_get",
@@ -499,9 +488,6 @@ impl Message {
             Self::AdmincommandInfoGeneric => "skinsrestorer.admincommand_info_generic",
             Self::AdmincommandPurgeolddataSuccess => "skinsrestorer.admincommand_purgeolddata_success",
             Self::AdmincommandPurgeolddataError => "skinsrestorer.admincommand_purgeolddata_error",
-            Self::AdmincommandDumpUploading => "skinsrestorer.admincommand_dump_uploading",
-            Self::AdmincommandDumpSuccess => "skinsrestorer.admincommand_dump_success",
-            Self::AdmincommandDumpError => "skinsrestorer.admincommand_dump_error",
             Self::CommandServerNotAllowedMessage => "skinsrestorer.command_server_not_allowed_message",
             Self::CommandUnknownPlayer => "skinsrestorer.command_unknown_player",
             Self::CommandNoTargetsSupplied => "skinsrestorer.command_no_targets_supplied",
@@ -541,7 +527,6 @@ impl Message {
             Self::PermissionAdmincommandApplyskin => "skinsrestorer.permission_admincommand_applyskin",
             Self::PermissionAdmincommandCreatecustom => "skinsrestorer.permission_admincommand_createcustom",
             Self::PermissionAdmincommandPurgeolddata => "skinsrestorer.permission_admincommand_purgeolddata",
-            Self::PermissionAdmincommandDump => "skinsrestorer.permission_admincommand_dump",
             Self::PermissionAdmincommandSkull => "skinsrestorer.permission_admincommand_skull",
             Self::PermissionAdmincommandSkullGet => "skinsrestorer.permission_admincommand_skull_get",
             Self::PermissionAdmincommandSkullGetUrl => "skinsrestorer.permission_admincommand_skull_get_url",
@@ -651,9 +636,6 @@ impl Message {
             Self::AdmincommandInfoNoSetSkin => Some(Self::PrefixFormat),
             Self::AdmincommandPurgeolddataSuccess => Some(Self::PrefixFormat),
             Self::AdmincommandPurgeolddataError => Some(Self::PrefixFormat),
-            Self::AdmincommandDumpUploading => Some(Self::PrefixFormat),
-            Self::AdmincommandDumpSuccess => Some(Self::PrefixFormat),
-            Self::AdmincommandDumpError => Some(Self::PrefixFormat),
             Self::CommandServerNotAllowedMessage => Some(Self::PrefixFormat),
             Self::PlayerHasNoPermissionSkin => Some(Self::PrefixFormat),
             Self::PlayerHasNoPermissionUrl => Some(Self::PrefixFormat),
@@ -720,7 +702,6 @@ impl Message {
             "skinsrestorer.help_sr_apply_skin" => Some(Self::HelpSrApplySkin),
             "skinsrestorer.help_sr_create_custom" => Some(Self::HelpSrCreateCustom),
             "skinsrestorer.help_sr_purge_old_data" => Some(Self::HelpSrPurgeOldData),
-            "skinsrestorer.help_sr_dump" => Some(Self::HelpSrDump),
             "skinsrestorer.help_skull" => Some(Self::HelpSkull),
             "skinsrestorer.help_skull_help" => Some(Self::HelpSkullHelp),
             "skinsrestorer.help_skull_get" => Some(Self::HelpSkullGet),
@@ -797,9 +778,6 @@ impl Message {
             "skinsrestorer.admincommand_info_generic" => Some(Self::AdmincommandInfoGeneric),
             "skinsrestorer.admincommand_purgeolddata_success" => Some(Self::AdmincommandPurgeolddataSuccess),
             "skinsrestorer.admincommand_purgeolddata_error" => Some(Self::AdmincommandPurgeolddataError),
-            "skinsrestorer.admincommand_dump_uploading" => Some(Self::AdmincommandDumpUploading),
-            "skinsrestorer.admincommand_dump_success" => Some(Self::AdmincommandDumpSuccess),
-            "skinsrestorer.admincommand_dump_error" => Some(Self::AdmincommandDumpError),
             "skinsrestorer.command_server_not_allowed_message" => Some(Self::CommandServerNotAllowedMessage),
             "skinsrestorer.command_unknown_player" => Some(Self::CommandUnknownPlayer),
             "skinsrestorer.command_no_targets_supplied" => Some(Self::CommandNoTargetsSupplied),
@@ -839,7 +817,6 @@ impl Message {
             "skinsrestorer.permission_admincommand_applyskin" => Some(Self::PermissionAdmincommandApplyskin),
             "skinsrestorer.permission_admincommand_createcustom" => Some(Self::PermissionAdmincommandCreatecustom),
             "skinsrestorer.permission_admincommand_purgeolddata" => Some(Self::PermissionAdmincommandPurgeolddata),
-            "skinsrestorer.permission_admincommand_dump" => Some(Self::PermissionAdmincommandDump),
             "skinsrestorer.permission_admincommand_skull" => Some(Self::PermissionAdmincommandSkull),
             "skinsrestorer.permission_admincommand_skull_get" => Some(Self::PermissionAdmincommandSkullGet),
             "skinsrestorer.permission_admincommand_skull_get_url" => Some(Self::PermissionAdmincommandSkullGetUrl),
@@ -888,7 +865,7 @@ impl Message {
 }
 
 
-/// Pumpkin-specific message keys outside the 190 SkinsRestorer Java keys (Plan 03 D1).
+/// Pumpkin-specific message keys outside the 185 SkinsRestorer-derived keys (Plan 03 D1).
 ///
 /// These are never written into `locales/repository/` or `locales/custom/` defaults,
 /// but ship with English defaults in memory and can be overridden in `locales/custom/*.json`

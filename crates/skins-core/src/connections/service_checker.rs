@@ -16,7 +16,7 @@ use crate::uuid_utils::format_dashed;
 
 /// Startup critical banner logged when `min_one_service_unavailable()` is true (spec03 §9).
 pub const OFFLINE_CRITICAL_BANNER: [&str; 4] = [
-    "§c[§4Critical§c] ------------------[§2SkinsRestorer §cis §c§l§nOFFLINE§r§c] -------------------------",
+    "§c[§4Critical§c] ------------------[§2PumpkinSkins §cis §c§l§nOFFLINE§r§c] --------------------------",
     "§c[§4Critical§c] §cPlugin currently can't fetch new skins due to blocked connection!",
     "§c[§4Critical§c] §cSee https://skinsrestorer.net/firewall for steps to resolve your issue!",
     "§c[§4Critical§c] ----------------------------------------------------------------------",

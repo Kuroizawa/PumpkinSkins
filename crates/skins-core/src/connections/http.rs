@@ -19,10 +19,10 @@ pub const HTTP_TIMEOUT_MINESKIN_MS: u32 = 90_000;
 /// Timeout for Axolotl URL decryption endpoint (30 s, spec03 §1).
 pub const HTTP_TIMEOUT_AXOLOTL_MS: u32 = 30_000;
 
-/// Timeout for recommendations list and bytebin dump uploads (20 s, spec03 §1).
+/// Timeout for the recommendations list (20 s, spec03 §1).
 pub const HTTP_TIMEOUT_SERVICES_MS: u32 = 20_000;
 
-/// Content-Type / Accept value used by all SkinsRestorer HTTP calls (`HttpClient.HttpType.JSON`).
+/// Content-Type / Accept value used by all HTTP calls (`HttpClient.HttpType.JSON`).
 pub const CONTENT_TYPE_JSON: &str = "application/json";
 
 /// Platform identifier embedded in the plugin `User-Agent` header (spec03 §1, Plan C1).
@@ -246,7 +246,7 @@ mod tests {
             false,
             HttpMethod::Post,
             "https://api.mineskin.org/v2/generate",
-            "SkinsRestorer/MineSkinAPI",
+            "PumpkinSkins/MineSkinAPI",
             &[("Authorization".to_string(), "Bearer secret".to_string())],
             Some(r#"{"url":"https://example.com/a.png"}"#.to_string()),
             HTTP_TIMEOUT_MINESKIN_MS,
@@ -254,7 +254,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(req.header("Accept"), Some("application/json"));
-        assert_eq!(req.header("User-Agent"), Some("SkinsRestorer/MineSkinAPI"));
+        assert_eq!(req.header("User-Agent"), Some("PumpkinSkins/MineSkinAPI"));
         assert_eq!(req.header("Authorization"), Some("Bearer secret"));
         assert_eq!(req.header("Content-Type"), Some("application/json"));
         assert_eq!(req.timeout_ms, 90_000);

@@ -14,7 +14,7 @@ expect_no_window 1s
 cmd skin menu
 wait 1s
 expect_no_chat "Opening the skins menu..." 3s
-expect_no_chat "SkinsRestorer" 1s
+expect_no_chat "PumpkinSkins" 1s
 expect_no_chat "permission" 1s
 expect_no_window 1s
 cmd sr reload

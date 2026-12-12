@@ -6,7 +6,7 @@
 //! degrades. Nothing here panics.
 
 use skins_core::config::{
-    Config, DatabaseType, LogLevel as CfgLevel, apply_post_load_corrections,
+    Config, LogLevel as CfgLevel, PostLoadLog, apply_post_load_corrections, load_notices,
 };
 use skins_core::connections::mineskin::{MineSkinLimiter, MineSkinSettings};
 use skins_core::connections::mojang::{MojangSettings, UUID_MOJANG_NEW};
@@ -35,7 +35,23 @@ pub fn forward_logs(logs: Vec<StorageLog>) {
     }
 }
 
+fn log_config(logs: Vec<PostLoadLog>) {
+    for log in logs {
+        match log.level {
+            CfgLevel::Debug => debug!("{}", log.message),
+            CfgLevel::Info => info!("{}", log.message),
+            CfgLevel::Warn => warn!("{}", log.message),
+            CfgLevel::Error => error!("{}", log.message),
+        }
+    }
+}
+
 /// Load `config.yml` (B2). Returns the typed config after the post-load corrections.
+///
+/// The file is rewritten only when [`skins_core::config::ParseReport::needs_rewrite`] says so
+/// (missing or invalid keys, an old layout, settings removed on Pumpkin), which a rendered file
+/// never does. Before an existing file is rewritten it is copied to `config.yml.backup-<unix time>`;
+/// if that copy cannot be written the file is left alone and the values are still used.
 pub fn load_config(fs: &mut RealFs) -> Config {
     let text = match fs.read("config.yml") {
         Ok(Some(bytes)) => Some(String::from_utf8_lossy(&bytes).into_owned()),
@@ -57,13 +73,23 @@ pub fn load_config(fs: &mut RealFs) -> Config {
         }
         Some(yaml) => match Config::parse(&yaml) {
             Ok((cfg, report)) => {
-                if report.needs_rewrite {
-                    info!(
-                        "Updating config.yml (migrated or completed keys: {})",
-                        report.defaulted_keys.join(", ")
-                    );
-                    if let Err(e) = fs.write_atomic("config.yml", cfg.render().as_bytes()) {
-                        error!("Could not rewrite config.yml: {e}");
+                let mut backup = None;
+                let mut rewrite = report.needs_rewrite;
+                if report.backup_before_rewrite() {
+                    let name = format!("config.yml.backup-{}", now_secs());
+                    match fs.write_atomic(&name, yaml.as_bytes()) {
+                        Ok(()) => backup = Some(name),
+                        Err(e) => {
+                            error!("Could not save a copy of config.yml as {name} ({e}); the file is not updated");
+                            rewrite = false;
+                        }
+                    }
+                }
+                log_config(load_notices(&report, rewrite, backup.as_deref()));
+                if rewrite {
+                    match fs.write_atomic("config.yml", cfg.render().as_bytes()) {
+                        Ok(()) => info!("Updated config.yml"),
+                        Err(e) => error!("Could not rewrite config.yml: {e}"),
                     }
                 }
                 cfg
@@ -83,22 +109,7 @@ pub fn load_config(fs: &mut RealFs) -> Config {
         },
     };
 
-    for log in apply_post_load_corrections(&mut cfg, true) {
-        match log.level {
-            CfgLevel::Debug => debug!("{}", log.message),
-            CfgLevel::Info => info!("{}", log.message),
-            CfgLevel::Warn => warn!("{}", log.message),
-        }
-    }
-
-    if cfg.database.db_type != DatabaseType::File {
-        error!(
-            "database.type {} is not supported on Pumpkin: every SQL driver blocks and would stall \
-             the whole server (PARITY D6). Using FILE storage.",
-            cfg.database.db_type.as_str()
-        );
-        cfg.database.db_type = DatabaseType::File;
-    }
+    log_config(apply_post_load_corrections(&mut cfg));
     cfg
 }
 

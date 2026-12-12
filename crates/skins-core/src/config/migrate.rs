@@ -12,18 +12,17 @@ enum ValueKind {
     StringList,
 }
 
-/// Output of [`migrate_yaml`]: whether any migration ran, log messages in order, and any
-/// legacy MySQL table names extracted for downstream storage migration.
+/// Output of [`migrate_yaml`]: whether any migration ran and the log messages in order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MigrationReport {
     pub migrated: bool,
     pub logs: Vec<String>,
-    pub legacy_skin_table: Option<String>,
-    pub legacy_player_table: Option<String>,
 }
 
-/// Apply all SkinsRestorer config migrations (v14 layout, database type, legacy MySQL table
-/// names, and new GUI layout) in place on a parsed YAML document tree.
+/// Apply the SkinsRestorer config migrations (v14 layout and new GUI layout) in place on a parsed
+/// YAML document tree. Only keys that are still read on Pumpkin are moved; the old names of removed
+/// options (`MySQL.*`, `SkinWithoutPerm`, `NotAllowedCommandServers.*`, `ResourcePackFix`,
+/// `EnablePaperJoinListener`) stay where they are and are reported as removed keys by the parser.
 pub fn migrate_yaml(root: &mut Yaml) -> MigrationReport {
     let mut report = MigrationReport::default();
     if !matches!(root, Yaml::Hash(_)) {
@@ -40,54 +39,9 @@ pub fn migrate_yaml(root: &mut Yaml) -> MigrationReport {
 fn migrate_v14_layout(root: &mut Yaml, report: &mut MigrationReport) -> bool {
     let mut m = false;
 
-    // Entries 1..=7 (spec04 §12.3)
+    // spec04 §12.3, without the entries whose target option was removed on Pumpkin.
     m |= move_property(root, "Debug", "dev.debug", ValueKind::Bool, report);
-    m |= move_property(root, "MySQL.Host", "database.host", ValueKind::String, report);
-    m |= move_property(root, "MySQL.Port", "database.port", ValueKind::Int, report);
-    m |= move_property(
-        root,
-        "MySQL.Database",
-        "database.database",
-        ValueKind::String,
-        report,
-    );
-    m |= move_property(
-        root,
-        "MySQL.Username",
-        "database.username",
-        ValueKind::String,
-        report,
-    );
-    m |= move_property(
-        root,
-        "MySQL.Password",
-        "database.password",
-        ValueKind::String,
-        report,
-    );
-    m |= move_property(
-        root,
-        "MySQL.ConnectionOptions",
-        "database.connectionOptions",
-        ValueKind::String,
-        report,
-    );
 
-    // Entry 8: database type migration (§12.4)
-    let mut migrated_db_type = migrate_database_type(root, "database.enabled");
-    if !migrated_db_type {
-        migrated_db_type = migrate_database_type(root, "MySQL.Enabled");
-    }
-    m |= migrated_db_type;
-
-    // Entries 9..=39 (spec04 §12.3)
-    m |= move_property(
-        root,
-        "SkinWithoutPerm",
-        "commands.forceDefaultPermissions",
-        ValueKind::Bool,
-        report,
-    );
     m |= move_property(
         root,
         "SkinChangeCooldown",
@@ -148,34 +102,6 @@ fn migrate_v14_layout(root: &mut Yaml, report: &mut MigrationReport) -> bool {
         root,
         "DisabledSkins.Names",
         "commands.disabledSkins.list",
-        ValueKind::StringList,
-        report,
-    );
-    m |= move_property(
-        root,
-        "NotAllowedCommandServers.Enabled",
-        "proxy.notAllowedCommandServers.enabled",
-        ValueKind::Bool,
-        report,
-    );
-    m |= move_property(
-        root,
-        "NotAllowedCommandServers.AllowList",
-        "proxy.notAllowedCommandServers.allowList",
-        ValueKind::Bool,
-        report,
-    );
-    m |= move_property(
-        root,
-        "NotAllowedCommandServers.IfNoServerBlockCommand",
-        "proxy.notAllowedCommandServers.ifNoServerBlockCommand",
-        ValueKind::Bool,
-        report,
-    );
-    m |= move_property(
-        root,
-        "NotAllowedCommandServers.List",
-        "proxy.notAllowedCommandServers.list",
         ValueKind::StringList,
         report,
     );
@@ -251,13 +177,6 @@ fn migrate_v14_layout(root: &mut Yaml, report: &mut MigrationReport) -> bool {
     );
     m |= move_property(
         root,
-        "ResourcePackFix",
-        "server.resourcePackFix",
-        ValueKind::Bool,
-        report,
-    );
-    m |= move_property(
-        root,
         "DismountPlayerOnSkinUpdate",
         "server.dismountPlayerOnSkinUpdate",
         ValueKind::Bool,
@@ -291,26 +210,6 @@ fn migrate_v14_layout(root: &mut Yaml, report: &mut MigrationReport) -> bool {
         ValueKind::Bool,
         report,
     );
-    m |= move_property(
-        root,
-        "EnablePaperJoinListener",
-        "advanced.enablePaperJoinListener",
-        ValueKind::Bool,
-        report,
-    );
-
-    // Legacy MySQL table names side-effect (does NOT set `migrated`, spec04 §12.3).
-    let is_mysql = get_path(root, "database.type")
-        .and_then(Yaml::as_str)
-        .is_some_and(|s| s.eq_ignore_ascii_case("MYSQL"));
-    if is_mysql {
-        if let Some(skin_table) = get_path(root, "MySQL.SkinTable").and_then(Yaml::as_str) {
-            report.legacy_skin_table = Some(skin_table.to_string());
-        }
-        if let Some(player_table) = get_path(root, "MySQL.PlayerTable").and_then(Yaml::as_str) {
-            report.legacy_player_table = Some(player_table.to_string());
-        }
-    }
 
     m
 }
@@ -339,17 +238,6 @@ fn migrate_new_gui_layout(root: &mut Yaml, report: &mut MigrationReport) -> bool
         report,
     );
     m
-}
-
-/// Unconditionally overwrites `database.type` if `old_path` holds a valid boolean (spec04 §12.4).
-fn migrate_database_type(root: &mut Yaml, old_path: &str) -> bool {
-    let Some(val) = get_path(root, old_path).and_then(Yaml::as_bool) else {
-        return false;
-    };
-    let db_type = if val { "MYSQL" } else { "FILE" };
-    set_path(root, "database.type", Yaml::String(db_type.to_string()));
-    remove_path(root, old_path);
-    true
 }
 
 fn move_property(

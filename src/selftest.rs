@@ -259,7 +259,7 @@ fn message_render() -> Result<String, String> {
     let catalogue = render(&Target::Console, Message::SuccessSkinChange, &[])
         .ok_or("SuccessSkinChange rendered to nothing")?
         .to_plain();
-    if !catalogue.starts_with("[SkinsRestorer]") {
+    if !catalogue.starts_with("[PumpkinSkins]") {
         return Err(format!("unexpected catalogue text '{catalogue}'"));
     }
     send(&Target::Console, Message::SuccessSkinChange, &[]);

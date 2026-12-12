@@ -18,6 +18,7 @@ use skins_core::config::SelfRefresh;
 use skins_core::event::SkinApplyEvent;
 use skins_core::messages::PumpkinMessage;
 use skins_core::model::SkinProperty;
+use skins_core::platform::{RefreshPlan, refresh_plan};
 use skins_core::refresh::{TRIP_TIMEOUT_TICKS, TransferMark, Trip, TripAction};
 use skins_core::utils::{parse_sound, sound_to_minecraft_key};
 use tracing::{debug, info, warn};
@@ -103,7 +104,10 @@ pub fn apply_skin(server: &Server, uuid: Uuid, property: SkinProperty, sound: bo
         return;
     }
     let property = event.property;
-    dismount(&player, uuid);
+    // The dismount protects the round trip; without a Java connection there is none (D15).
+    if player.as_java().is_some() {
+        dismount(&player, uuid);
+    }
     set_property(&player, &property);
     info!(
         "APPLY {} value={} signed={}",
@@ -193,23 +197,31 @@ fn remount(server: &Server, uuid: Uuid, vehicle: Uuid, world: &str, tries: u8) {
     info!("REMOUNT {} onto {vehicle}", player.get_name());
 }
 
-/// Refresh the clients after `set_skin` (D8).
+/// Refresh the clients after `set_skin` (D8; the plan is `skins_core::platform::refresh_plan`).
+///
+/// A Bedrock player is not refreshed (PARITY D15): neither they nor Bedrock viewers can see a
+/// `textures` skin, and the round trip that would refresh Java viewers is untried on a Bedrock
+/// client. Java viewers get the new skin with the next tab entry (join, world change).
 pub fn refresh(server: &Server, uuid: Uuid) {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         return;
     };
-    if player.as_java().is_none() {
-        return; // Bedrock players are out of scope (feasibility §4.5)
-    }
+    let has_java = player.as_java().is_some();
     let mode = with_core(|c| c.cfg.pumpkin.self_refresh).unwrap_or(SelfRefresh::Notice);
-    drop(player);
-    match mode {
-        SelfRefresh::Transfer => {
+    match refresh_plan(has_java, mode) {
+        RefreshPlan::Nothing => {
+            debug!("{}: no Java connection, no refresh", player.get_name());
+        }
+        RefreshPlan::Transfer => {
+            drop(player);
             if !transfer(server, uuid) {
                 start_trip(server, uuid, true);
             }
         }
-        SelfRefresh::Notice => start_trip(server, uuid, true),
+        RefreshPlan::RoundTrip => {
+            drop(player);
+            start_trip(server, uuid, true);
+        }
     }
 }
 
@@ -261,14 +273,14 @@ pub fn play_sound(player: &Player) {
 /// The host is `pumpkin.transferHost`, else the address the client connected with
 /// (`JavaPlayer.get-server-address`, the handshake address); the port is `pumpkin.transferPort`
 /// because the handshake port is not exposed to plugins. Returns `false` when the player is not
-/// transferred (no usable host, a transfer was done lately, a Bedrock player): the caller then
-/// uses the NOTICE refresh.
+/// transferred (no usable host, a transfer was done lately): the caller then uses the NOTICE
+/// refresh. Players without a Java connection never get here (`refresh_plan`).
 pub fn transfer(server: &Server, uuid: Uuid) -> bool {
     let Some(player) = server.get_player_by_uuid(to_wit(uuid)) else {
         return true; // gone: nothing to refresh
     };
     let Some(java) = player.as_java() else {
-        return true; // Bedrock players are never transferred (feasibility §4.5)
+        return true; // no Java connection: nothing to refresh (PARITY D15)
     };
     let tick = now_tick();
     // Loop guard: a player transferred lately (the join after it applies the stored skin).
@@ -328,7 +340,7 @@ pub fn start_trip(server: &Server, uuid: Uuid, notice: bool) {
         return;
     };
     if player.as_java().is_none() {
-        return;
+        return; // Bedrock or simulated player: no round trip (PARITY D15)
     }
     let world = player.get_world();
     if world.get_name() == limbo {

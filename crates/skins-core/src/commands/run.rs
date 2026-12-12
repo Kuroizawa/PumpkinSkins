@@ -3,7 +3,7 @@
 //! A [`Runner`] is created for a parsed command and stepped with an [`Answer`]. Every step
 //! returns [`Effect`]s (what to show or do, in order) and at most one [`Need`] (what the plugin
 //! must fetch or run before the next step). The runner never touches the host: permission
-//! lookups, lookups through the job system, `/sr reload`, the purge and the dump are all
+//! lookups, lookups through the job system, `/sr reload` and the purge are all
 //! needs. Same message keys, same order and same error mapping as the Java code.
 
 use std::collections::VecDeque;
@@ -96,8 +96,6 @@ pub enum Need {
     CacheUuid { name: String },
     /// `serviceCheckerService.checkServices()`.
     Status,
-    /// `dumpService.dump()`.
-    Dump,
     /// `plugin.loadConfig/loadLocales/loadStorage`.
     Reload,
     /// `skinStorage.purgeOldSkins(days)`.
@@ -115,8 +113,6 @@ pub enum Answer {
     Updated(Result<Option<SkinProperty>, SkinsError>),
     CacheUuid(Result<Option<Uuid>, SkinsError>),
     Status(ServiceCheckResponse),
-    /// `Ok(Some(key))` uploaded, `Ok(None)` rejected, `Err` I/O or data request failure.
-    Dump(Result<Option<String>, String>),
     Reloaded,
     Purged(bool),
 }
@@ -200,7 +196,6 @@ enum St {
     InfoSkinCache { input: String },
     CreateFind { name: String },
     Status,
-    Dump,
     Reload,
     Purge,
 }
@@ -437,17 +432,6 @@ impl Runner {
                 Err(e) => exception_effects(&mut out, &e),
             },
             (St::Status, Answer::Status(resp)) => self.status_done(env, &mut out, &resp),
-            (St::Dump, Answer::Dump(res)) => match res {
-                Ok(Some(key)) => out.send(
-                    Message::AdmincommandDumpSuccess,
-                    vec![Placeholder::parsed("url", format!("https://bytebin.lucko.me/{key}"))],
-                ),
-                Ok(None) => out.plain(Message::AdmincommandDumpError),
-                Err(e) => {
-                    out.log(LogKind::Severe, format!("Failed to dump data: {e}"));
-                    out.plain(Message::AdmincommandDumpError);
-                }
-            },
             (St::Reload, Answer::Reloaded) => out.plain(Message::SuccessAdminReload),
             (St::Purge, Answer::Purged(ok)) => out.plain(if ok {
                 Message::AdmincommandPurgeolddataSuccess
@@ -717,11 +701,6 @@ impl Runner {
             Cmd::SrPurgeOldData => {
                 out.need = Some(Need::Purge { days: args.int("days").unwrap_or(0) });
                 self.st = St::Purge;
-            }
-            Cmd::SrDump => {
-                out.plain(Message::AdmincommandDumpUploading);
-                out.need = Some(Need::Dump);
-                self.st = St::Dump;
             }
         }
     }
@@ -1634,15 +1613,11 @@ mod tests {
     }
 
     #[test]
-    fn sr_reload_status_dump_purge_flow() {
+    fn sr_reload_status_purge_flow() {
         let mut w = World::new();
         let (e, n) = w.run(Root::Sr, "reload", &Sender::Console, |_| Answer::Reloaded);
         assert_eq!(n, vec![Need::Reload]);
         assert_eq!(msgs(&e), vec![Message::SuccessAdminReload]);
-        let (e, _) = w.run(Root::Sr, "dump", &Sender::Console, |_| Answer::Dump(Ok(Some("k".into()))));
-        assert_eq!(msgs(&e), vec![Message::AdmincommandDumpUploading, Message::AdmincommandDumpSuccess]);
-        let (e, _) = w.run(Root::Sr, "dump", &Sender::Console, |_| Answer::Dump(Ok(None)));
-        assert_eq!(msgs(&e), vec![Message::AdmincommandDumpUploading, Message::AdmincommandDumpError]);
         let (e, n) = w.run(Root::Sr, "purgeolddata 5", &Sender::Console, |_| Answer::Purged(true));
         assert_eq!(n, vec![Need::Purge { days: 5 }]);
         assert_eq!(msgs(&e), vec![Message::AdmincommandPurgeolddataSuccess]);

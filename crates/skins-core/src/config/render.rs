@@ -1,8 +1,8 @@
-//! Commented `config.yml` renderer (spec04 §2, §3–§11, and Plan D5–D6).
+//! Commented `config.yml` renderer.
 //!
-//! Produces a valid YAML file containing the verbatim SkinsRestorer header,
-//! per-section and per-key comments, the PumpkinSkins `pumpkin:` section, and
-//! the SkinsRestorer footer. All values are quoted safely so that
+//! Writes only the options that have an effect on Pumpkin (the audit is in
+//! `docs/port/config-audit.md`), under SkinsRestorer's key names so its documentation still
+//! matches, plus the PumpkinSkins `pumpkin:` section. All values are quoted safely so that
 //! `Config::parse(&cfg.render())` round-trips losslessly.
 
 use std::fmt::Write as _;
@@ -13,1256 +13,316 @@ impl Config {
     /// Render this configuration to a fully commented `config.yml` string.
     #[must_use]
     pub fn render(&self) -> String {
-        let mut out = String::with_capacity(12 * 1024);
+        let mut out = String::with_capacity(8 * 1024);
+        let o = &mut out;
 
-        // Header (CommentsConfig.java)
-        push_banner(&mut out, "##################################");
-        push_banner(&mut out, "#      SkinsRestorer config      #");
-        push_banner(&mut out, "##################################");
-        out.push('\n');
-        push_comment(&mut out, 0, "Thank you for using PumpkinSkins, a port of SkinsRestorer to Pumpkin.");
-        push_comment(&mut out, 0, "The options work as in SkinsRestorer, so its guides below apply here too.");
-        out.push('\n');
-        push_comment(&mut out, 0, "Problems with PumpkinSkins are reported here, not to the SkinsRestorer team:");
-        push_comment(&mut out, 0, "https://github.com/Kuroizawa/PumpkinSkins/issues");
-        out.push('\n');
-        push_comment(&mut out, 0, "Configuration guides:");
-        push_comment(
-            &mut out,
-            0,
-            "General configuration: https://skinsrestorer.net/docs/configuration",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Commands and permissions: https://skinsrestorer.net/docs/configuration/commands-permissions",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Translations and messages: https://skinsrestorer.net/docs/configuration/locale-translations",
-        );
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "If you have a problem, read the troubleshooting guide:",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "https://skinsrestorer.net/docs/troubleshooting",
-        );
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "Installation guide: https://skinsrestorer.net/docs/installation",
-        );
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "WARNING: Proxy networks require SkinsRestorer on the proxy and every backend server.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Configure every backend server to accept connections from the proxy.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Use the same SkinsRestorer configuration on each proxy and backend server.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Proxy installation guide: https://skinsrestorer.net/docs/installation",
-        );
+        // Header
+        push_banner(o, "##############################");
+        push_banner(o, "#   PumpkinSkins config.yml  #");
+        push_banner(o, "##############################");
+        o.push('\n');
+        push_comments(o, 0, &[
+            "PumpkinSkins is a skin plugin for the Pumpkin Minecraft server, ported from SkinsRestorer.",
+            "This file holds only the options that work on Pumpkin. They keep the SkinsRestorer key names,",
+            "so a SkinsRestorer guide that names an option still describes it.",
+            "SkinsRestorer settings that only work on Java servers are not read here. A file that still",
+            "has them is rewritten once, and the old file is kept next to it as config.yml.backup-<time>.",
+            "",
+            "/sr reload reloads this file. Options marked \"restart\" need a server restart.",
+            "Source, releases and issues: https://github.com/Kuroizawa/PumpkinSkins",
+        ]);
 
-        // 1. messages (MessageConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "##########");
-        push_banner(&mut out, "# Locale #");
-        push_banner(&mut out, "##########");
-        out.push('\n');
-        push_comment(&mut out, 0, "Controls message languages and formatting.");
-        push_comment(
-            &mut out,
-            0,
-            "Translation guide: https://skinsrestorer.net/docs/configuration/locale-translations",
-        );
-        out.push_str("messages:\n");
-        push_comment(
-            &mut out,
-            4,
-            "The default locale code for player messages and commands.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Use an underscore between the language and country codes. Example: en_US",
-        );
-        push_str_kv(&mut out, 4, "locale", &self.messages.locale.to_string());
-        push_comment(
-            &mut out,
-            4,
-            "The locale code for console messages and commands.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "This value can differ from the player locale.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Support is primarily available in English, so the default value is recommended.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Use an underscore between the language and country codes. Example: en_US",
-        );
-        push_str_kv(
-            &mut out,
-            4,
-            "consoleLocale",
-            &self.messages.console_locale.to_string(),
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Removes the SkinsRestorer prefix from messages.",
-        );
-        push_bool_kv(&mut out, 4, "disablePrefix", self.messages.disable_prefix);
-        push_comment(
-            &mut out,
-            4,
-            "Uses each player's client locale when a translation is available.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "When disabled, all players use messages.locale.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "perIssuerLocale",
-            self.messages.per_issuer_locale,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The date format for plugin messages. Format reference:",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html",
-        );
-        push_str_kv(&mut out, 4, "dateFormat", &self.messages.date_format);
+        // messages
+        o.push('\n');
+        push_section(o, "Messages");
+        push_comments(o, 0, &[
+            "Message language and formatting. The translations are built in;",
+            "put your own changes into locales/custom/ in this plugin's data folder.",
+        ]);
+        o.push_str("messages:\n");
+        push_comments(o, 4, &[
+            "The language for players. Use an underscore between language and country, e.g. en_US.",
+        ]);
+        push_str_kv(o, 4, "locale", &self.messages.locale.to_string());
+        push_comments(o, 4, &["The language for the server console."]);
+        push_str_kv(o, 4, "consoleLocale", &self.messages.console_locale.to_string());
+        push_comments(o, 4, &["Removes the plugin prefix from messages."]);
+        push_bool_kv(o, 4, "disablePrefix", self.messages.disable_prefix);
+        push_comments(o, 4, &[
+            "Uses each player's client language when a translation exists.",
+            "When false, every player gets messages.locale.",
+        ]);
+        push_bool_kv(o, 4, "perIssuerLocale", self.messages.per_issuer_locale);
+        push_comments(o, 4, &[
+            "The date format in messages and the /skins GUI (UTC). Supported letters:",
+            "yyyy yy MMMM MMM MM M dd d HH H mm m ss s; text in 'single quotes' is printed as is.",
+        ]);
+        push_str_kv(o, 4, "dateFormat", &self.messages.date_format);
 
-        // 2. database (DatabaseConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "############");
-        push_banner(&mut out, "# Database #");
-        push_banner(&mut out, "############");
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "Database storage is useful for large networks that share many skins.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Set database.type to FILE, MYSQL, or POSTGRESQL.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Make sure that the database user has the required permissions.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "If you use certificate or SSL authentication, set database.connectionOptions.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "If you do not use SSL, change sslMode=trust to sslMode=disable.",
-        );
-        out.push_str("database:\n");
-        push_comment(
-            &mut out,
-            4,
-            "Selects the storage type. Valid values are FILE, MYSQL, and POSTGRESQL.",
-        );
-        push_str_kv(&mut out, 4, "type", self.database.db_type.as_str());
-        push_str_kv(&mut out, 4, "host", &self.database.host);
-        push_int_kv(&mut out, 4, "port", self.database.port);
-        push_str_kv(&mut out, 4, "database", &self.database.database);
-        push_str_kv(&mut out, 4, "username", &self.database.username);
-        push_str_kv(&mut out, 4, "password", &self.database.password);
-        push_int_kv(&mut out, 4, "maxPoolSize", self.database.max_pool_size);
-        push_str_kv(&mut out, 4, "tablePrefix", &self.database.table_prefix);
-        push_str_kv(
-            &mut out,
-            4,
-            "connectionOptions",
-            &self.database.connection_options,
-        );
-
-        // 3. commands (CommandConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "############");
-        push_banner(&mut out, "# Commands #");
-        push_banner(&mut out, "############");
-        out.push('\n');
-        push_comment(&mut out, 0, "Controls command behavior.");
-        push_comment(
-            &mut out,
-            0,
-            "Command and permission guide: https://skinsrestorer.net/docs/configuration/commands-permissions",
-        );
-        out.push_str("commands:\n");
-        push_comment(
-            &mut out,
-            4,
-            "The 'skinsrestorer.player' permission grants access to player commands.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "When enabled, SkinsRestorer grants this permission to all players.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "When disabled, grant the permission through your permission plugin.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "SkinsRestorer ignores this option on platforms that support default permissions.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "forceDefaultPermissions",
-            self.commands.force_default_permissions,
-        );
-        push_comment(&mut out, 4, "The cooldown, in seconds, between skin changes.");
-        push_comment(&mut out, 4, "A value of 0 disables the cooldown.");
-        push_comment(
-            &mut out,
-            4,
-            "Skin errors use commands.skinErrorCooldown instead.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The 'skinsrestorer.bypasscooldown' permission bypasses this cooldown.",
-        );
-        push_int_kv(
-            &mut out,
-            4,
-            "skinChangeCooldown",
-            self.commands.skin_change_cooldown,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The cooldown, in seconds, between skull requests.",
-        );
-        push_comment(&mut out, 4, "A value of 0 disables the cooldown.");
-        push_comment(
-            &mut out,
-            4,
-            "Skull errors use commands.skullErrorCooldown instead.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The 'skinsrestorer.bypasscooldown' permission bypasses this cooldown.",
-        );
-        push_int_kv(
-            &mut out,
-            4,
-            "skullGetCooldown",
-            self.commands.skull_get_cooldown,
-        );
-        push_int_kv(
-            &mut out,
-            4,
-            "skinErrorCooldown",
-            self.commands.skin_error_cooldown,
-        );
-        push_int_kv(
-            &mut out,
-            4,
-            "skullErrorCooldown",
-            self.commands.skull_error_cooldown,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "When enabled, /skin url accepts URLs only from domains in this list.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Use this option to restrict skins to trusted image hosts.",
-        );
-        out.push_str("    restrictSkinUrls:\n");
-        push_bool_kv(
-            &mut out,
-            8,
-            "enabled",
-            self.commands.restrict_skin_urls.enabled,
-        );
-        push_list_kv(&mut out, 8, "list", &self.commands.restrict_skin_urls.list);
-        push_comment(&mut out, 4, "Players cannot use skins in this list.");
-        push_comment(
-            &mut out,
-            4,
-            "The 'skinsrestorer.bypassdisabled' permission bypasses this restriction.",
-        );
-        out.push_str("    disabledSkins:\n");
-        push_bool_kv(&mut out, 8, "enabled", self.commands.disabled_skins.enabled);
-        push_list_kv(&mut out, 8, "list", &self.commands.disabled_skins.list);
-        push_comment(
-            &mut out,
-            4,
-            "To enable per-skin permissions, you must accept these rules:",
-        );
-        push_comment(
-            &mut out,
-            4,
+        // commands
+        o.push('\n');
+        push_section(o, "Commands");
+        push_comments(o, 0, &[
+            "Command behaviour. Permissions are named PumpkinSkins:<node>, see the README.",
+        ]);
+        o.push_str("commands:\n");
+        push_comments(o, 4, &[
+            "Seconds between two skin changes of a player (0 = no cooldown).",
+            "The PumpkinSkins:bypasscooldown permission skips it.",
+        ]);
+        push_int_kv(o, 4, "skinChangeCooldown", self.commands.skin_change_cooldown);
+        push_comments(o, 4, &["Seconds between two /skull requests of a player (0 = no cooldown)."]);
+        push_int_kv(o, 4, "skullGetCooldown", self.commands.skull_get_cooldown);
+        push_comments(o, 4, &["Cooldown in seconds after a skin or skull request failed."]);
+        push_int_kv(o, 4, "skinErrorCooldown", self.commands.skin_error_cooldown);
+        push_int_kv(o, 4, "skullErrorCooldown", self.commands.skull_error_cooldown);
+        push_comments(o, 4, &[
+            "When enabled, /skin url accepts only image URLs that start with an entry of the list.",
+        ]);
+        o.push_str("    restrictSkinUrls:\n");
+        push_bool_kv(o, 8, "enabled", self.commands.restrict_skin_urls.enabled);
+        push_list_kv(o, 8, "list", &self.commands.restrict_skin_urls.list);
+        push_comments(o, 4, &[
+            "When enabled, players cannot use the skins in the list.",
+            "The PumpkinSkins:bypassdisabled permission skips the check.",
+        ]);
+        o.push_str("    disabledSkins:\n");
+        push_bool_kv(o, 8, "enabled", self.commands.disabled_skins.enabled);
+        push_list_kv(o, 8, "list", &self.commands.disabled_skins.list);
+        push_comments(o, 4, &[
+            "To use per-skin permissions you must accept these rules:",
             "- Players must not pay to use their own skin.",
-        );
-        push_comment(
-            &mut out,
-            4,
             "- Do not replace player skins with Steve to require payment.",
-        );
-        push_comment(
-            &mut out,
-            4,
             "- You can charge for custom skins that you provide.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "If you accept these rules, set this value to: 'I will follow the rules'",
-        );
-        push_str_kv(
-            &mut out,
-            4,
-            "perSkinPermissionsConsent",
-            &self.commands.per_skin_permissions_consent,
-        );
-        push_comment(&mut out, 4, "Enables permissions for individual skins.");
-        push_comment(
-            &mut out,
-            4,
-            "Examples: skinsrestorer.skin.xknat and skinsrestorer.skin.Pistonmaster",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The 'skinsrestorer.ownskin' permission lets players use /skin set <their own name>.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Configure the required permissions before you enable this option.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "You must also accept the rules in commands.perSkinPermissionsConsent.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "perSkinPermissions",
-            self.commands.per_skin_permissions,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The maximum number of skins in each player's history.",
-        );
-        push_comment(&mut out, 4, "The /skin undo command uses this history.");
-        push_comment(&mut out, 4, "A value of 0 disables skin history.");
-        push_int_kv(
-            &mut out,
-            4,
-            "maxHistoryLength",
-            self.commands.max_history_length,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The maximum number of favourite skins for each player.",
-        );
-        push_comment(&mut out, 4, "The /skin favourite command uses this limit.");
-        push_comment(&mut out, 4, "A value of 0 disables favourites.");
-        push_int_kv(
-            &mut out,
-            4,
-            "maxFavouriteLength",
-            self.commands.max_favourite_length,
-        );
-        out.push_str("    customHelp:\n");
-        push_comment(
-            &mut out,
-            8,
-            "Replaces the translated /skin help message with a custom message.",
-        );
-        push_comment(
-            &mut out,
-            8,
-            "This option changes only the message for /skin without arguments.",
-        );
-        push_comment(
-            &mut out,
-            8,
-            "It does not change error messages or subcommand help.",
-        );
-        push_bool_kv(&mut out, 8, "enabled", self.commands.custom_help.enabled);
-        push_comment(
-            &mut out,
-            8,
-            "The custom message for /skin without arguments.",
-        );
-        push_list_kv(&mut out, 8, "message", &self.commands.custom_help.message);
-        push_comment(&mut out, 4, "WARNING:");
-        push_comment(
-            &mut out,
-            4,
-            "This option prevents SkinsRestorer from registering the /skin command.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enable it only when another plugin provides /skin or when you do not want this command.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Restart the server after you change this option.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "disableSkinCommand",
-            self.commands.disable_skin_command,
-        );
-        push_comment(&mut out, 4, "WARNING:");
-        push_comment(
-            &mut out,
-            4,
-            "This option prevents SkinsRestorer from registering the /skull command.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enable it only when another plugin provides /skull or when you do not want this command.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Restart the server after you change this option.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "disableSkullCommand",
-            self.commands.disable_skull_command,
-        );
-        push_comment(&mut out, 4, "WARNING:");
-        push_comment(
-            &mut out,
-            4,
-            "This option prevents SkinsRestorer from registering the /skins command.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enable it only when another plugin provides /skins or when you do not want the GUI command.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Restart the server after you change this option.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "disableGUICommand",
-            self.commands.disable_gui_command,
-        );
+            "If you accept them, set this value to: 'I will follow the rules'",
+        ]);
+        push_str_kv(o, 4, "perSkinPermissionsConsent", &self.commands.per_skin_permissions_consent);
+        push_comments(o, 4, &[
+            "Requires the permission PumpkinSkins:skin.<name> for each skin (e.g. PumpkinSkins:skin.notch).",
+            "PumpkinSkins:ownskin lets players use /skin set <their own name>.",
+            "Needs commands.perSkinPermissionsConsent.",
+        ]);
+        push_bool_kv(o, 4, "perSkinPermissions", self.commands.per_skin_permissions);
+        push_comments(o, 4, &[
+            "How many skins each player's history keeps (used by /skin undo). 0 disables the history.",
+        ]);
+        push_int_kv(o, 4, "maxHistoryLength", self.commands.max_history_length);
+        push_comments(o, 4, &[
+            "How many favourite skins each player can keep (/skin favourite). 0 disables favourites.",
+        ]);
+        push_int_kv(o, 4, "maxFavouriteLength", self.commands.max_favourite_length);
+        o.push_str("    customHelp:\n");
+        push_comments(o, 8, &[
+            "Replaces the help that /skin without arguments shows with the message below.",
+        ]);
+        push_bool_kv(o, 8, "enabled", self.commands.custom_help.enabled);
+        push_comments(o, 8, &["MiniMessage format."]);
+        push_list_kv(o, 8, "message", &self.commands.custom_help.message);
+        push_comments(o, 4, &[
+            "Do not register /skin, /skull or /skins (for example when another plugin provides them).",
+            "Restart the server after changing these.",
+        ]);
+        push_bool_kv(o, 4, "disableSkinCommand", self.commands.disable_skin_command);
+        push_bool_kv(o, 4, "disableSkullCommand", self.commands.disable_skull_command);
+        push_bool_kv(o, 4, "disableGUICommand", self.commands.disable_gui_command);
 
-        // 4. gui (GUIConfig.java)
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "Controls the skins that appear in the /skins GUI.",
-        );
-        out.push_str("gui:\n");
-        push_comment(
-            &mut out,
-            4,
-            "The placeholder skin for locked entries in the /skins GUI.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enter the final part of the skin texture URL.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Use /sr info skin <skinName> to get the texture URL.",
-        );
-        push_str_kv(&mut out, 4, "notUnlockedSkin", &self.gui.not_unlocked_skin);
-        push_comment(&mut out, 4, "Controls custom skins in the /skins GUI.");
-        out.push_str("    custom:\n");
-        push_comment(&mut out, 8, "Shows custom skins in the /skins GUI.");
-        push_bool_kv(&mut out, 8, "enabled", self.gui.custom.enabled);
-        push_comment(
-            &mut out,
-            8,
-            "Sets the position of custom skins relative to other skin types.",
-        );
-        push_int_kv(&mut out, 8, "index", self.gui.custom.index);
-        push_comment(&mut out, 8, "Shows only the custom skins in gui.custom.list.");
-        push_bool_kv(&mut out, 8, "onlyShowList", self.gui.custom.only_show_list);
-        push_comment(
-            &mut out,
-            8,
-            "The custom skins to show when gui.custom.onlyShowList is enabled.",
-        );
-        push_list_kv(&mut out, 8, "list", &self.gui.custom.list);
-        push_comment(&mut out, 4, "Controls player skins in the /skins GUI.");
-        out.push_str("    players:\n");
-        push_comment(&mut out, 8, "Shows player skins in the /skins GUI.");
-        push_bool_kv(&mut out, 8, "enabled", self.gui.players.enabled);
-        push_comment(
-            &mut out,
-            8,
-            "Sets the position of player skins relative to other skin types.",
-        );
-        push_int_kv(&mut out, 8, "index", self.gui.players.index);
-        push_comment(
-            &mut out,
-            8,
-            "Shows only the player skins in gui.players.list.",
-        );
-        push_bool_kv(
-            &mut out,
-            8,
-            "onlyShowList",
-            self.gui.players.only_show_list,
-        );
-        push_comment(
-            &mut out,
-            8,
-            "The player skins to show when gui.players.onlyShowList is enabled.",
-        );
-        push_list_kv(&mut out, 8, "list", &self.gui.players.list);
-        push_comment(
-            &mut out,
-            4,
-            "Controls recommended skins in the /skins GUI.",
-        );
-        out.push_str("    recommendations:\n");
-        push_comment(&mut out, 8, "Shows recommended skins in the /skins GUI.");
-        push_bool_kv(&mut out, 8, "enabled", self.gui.recommendations.enabled);
-        push_comment(
-            &mut out,
-            8,
-            "Sets the position of recommended skins relative to other skin types.",
-        );
-        push_int_kv(&mut out, 8, "index", self.gui.recommendations.index);
-        push_comment(
-            &mut out,
-            8,
-            "Shows only the recommended skins in gui.recommendations.list.",
-        );
-        push_bool_kv(
-            &mut out,
-            8,
-            "onlyShowList",
-            self.gui.recommendations.only_show_list,
-        );
-        push_comment(
-            &mut out,
-            8,
-            "The recommended skins to show when gui.recommendations.onlyShowList is enabled.",
-        );
-        push_list_kv(&mut out, 8, "list", &self.gui.recommendations.list);
+        // gui
+        o.push('\n');
+        push_comments(o, 0, &["The skins shown in the /skins GUI."]);
+        o.push_str("gui:\n");
+        push_comments(o, 4, &[
+            "Texture hash of the head shown for skins a player may not use",
+            "(the last part of the texture URL; /sr info skin <name> shows it).",
+        ]);
+        push_str_kv(o, 4, "notUnlockedSkin", &self.gui.not_unlocked_skin);
+        render_gui_section(o, "custom", "custom skins (created with /sr createcustom)", &self.gui.custom);
+        render_gui_section(o, "players", "player skins", &self.gui.players);
+        render_gui_section(o, "recommendations", "recommended skins", &self.gui.recommendations);
 
-        // 5. storage (StorageConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "###########");
-        push_banner(&mut out, "# Storage #");
-        push_banner(&mut out, "###########");
-        out.push('\n');
-        push_comment(&mut out, 0, "Controls stored skins and cache durations.");
-        out.push('\n');
-        push_comment(&mut out, 0, "Default skins:");
-        push_comment(
-            &mut out,
-            0,
-            "When applyForPremium is false, default skins apply only to players without a custom skin.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "If the list contains multiple skins, SkinsRestorer selects one at random.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Use \"<random>\" to select a random recommended skin.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "Skins from image URLs are cached and do not update automatically.",
-        );
-        out.push_str("storage:\n");
-        out.push_str("    defaultSkins:\n");
-        push_bool_kv(&mut out, 8, "enabled", self.storage.default_skins.enabled);
-        push_bool_kv(
-            &mut out,
-            8,
-            "applyForPremium",
-            self.storage.default_skins.apply_for_premium,
-        );
-        push_list_kv(&mut out, 8, "list", &self.storage.default_skins.list);
-        push_comment(&mut out, 4, "WARNING:");
-        push_comment(
-            &mut out,
-            4,
-            "When enabled, stored skins do not update automatically.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Players must run /skin update to get a newer skin.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "disallowAutoUpdateSkin",
-            self.storage.disallow_auto_update_skin,
-        );
-        push_comment(&mut out, 4, "The skin cache duration, in minutes.");
-        push_comment(
-            &mut out,
-            4,
-            "A value of 0 requests the skin from Mojang every time.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Lower values increase API requests and can cause rate limits on large servers.",
-        );
-        push_int_kv(
-            &mut out,
-            4,
-            "skinExpiresAfter",
-            self.storage.skin_expires_after,
-        );
-        push_comment(&mut out, 4, "The player UUID cache duration, in minutes.");
-        push_comment(
-            &mut out,
-            4,
-            "A value of 0 requests the UUID from Mojang every time.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Lower values increase API requests and can cause rate limits on large servers.",
-        );
-        push_int_kv(
-            &mut out,
-            4,
-            "uuidExpiresAfter",
-            self.storage.uuid_expires_after,
-        );
+        // storage
+        o.push('\n');
+        push_section(o, "Storage");
+        push_comments(o, 0, &[
+            "Skins and player data are stored as files in this plugin's data folder.",
+            "",
+            "Default skins are given to players who have not chosen a skin. With applyForPremium: false,",
+            "players with a Mojang account keep their own skin. Several entries: one is picked at",
+            "random; \"<random>\" picks a random recommended skin.",
+        ]);
+        o.push_str("storage:\n");
+        o.push_str("    defaultSkins:\n");
+        push_bool_kv(o, 8, "enabled", self.storage.default_skins.enabled);
+        push_bool_kv(o, 8, "applyForPremium", self.storage.default_skins.apply_for_premium);
+        push_list_kv(o, 8, "list", &self.storage.default_skins.list);
+        push_comments(o, 4, &[
+            "When true, stored skins are never refreshed from Mojang; players run /skin update.",
+        ]);
+        push_bool_kv(o, 4, "disallowAutoUpdateSkin", self.storage.disallow_auto_update_skin);
+        push_comments(o, 4, &[
+            "Minutes a player skin stays cached (0 = ask Mojang every time).",
+            "Low values mean more requests and can hit Mojang's rate limits.",
+        ]);
+        push_int_kv(o, 4, "skinExpiresAfter", self.storage.skin_expires_after);
+        push_comments(o, 4, &["Minutes a name -> UUID lookup stays cached (0 = ask every time)."]);
+        push_int_kv(o, 4, "uuidExpiresAfter", self.storage.uuid_expires_after);
 
-        // 6. proxy (ProxyConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "#########");
-        push_banner(&mut out, "# Proxy #");
-        push_banner(&mut out, "#########");
-        out.push('\n');
-        push_comment(&mut out, 0, "Controls behavior for proxy networks.");
-        out.push_str("proxy:\n");
-        push_comment(
-            &mut out,
-            4,
-            "Restricts SkinsRestorer commands on selected backend servers.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "These options apply only to proxy networks such as BungeeCord and Velocity.",
-        );
-        out.push_str("    notAllowedCommandServers:\n");
-        push_comment(
-            &mut out,
-            8,
-            "Enables command restrictions for backend servers.",
-        );
+        // server
+        o.push('\n');
+        push_section(o, "Server");
+        o.push_str("server:\n");
+        push_comments(o, 4, &[
+            "Takes a riding player off their mount before the skin refresh (avoids desync).",
+        ]);
+        push_bool_kv(o, 4, "dismountPlayerOnSkinUpdate", self.server.dismount_player_on_skin_update);
+        push_comments(o, 4, &[
+            "Puts the player back on the mount afterwards. Needs dismountPlayerOnSkinUpdate.",
+        ]);
+        push_bool_kv(o, 4, "remountPlayerOnSkinUpdate", self.server.remount_player_on_skin_update);
+        push_comments(o, 4, &["Takes passengers off the player before the skin refresh."]);
         push_bool_kv(
-            &mut out,
-            8,
-            "enabled",
-            self.proxy.not_allowed_command_servers.enabled,
-        );
-        push_comment(
-            &mut out,
-            8,
-            "Blocks SkinsRestorer commands until the player joins a backend server.",
-        );
-        push_bool_kv(
-            &mut out,
-            8,
-            "ifNoServerBlockCommand",
-            self.proxy
-                .not_allowed_command_servers
-                .if_no_server_block_command,
-        );
-        push_comment(
-            &mut out,
-            8,
-            "When false, commands are blocked on servers in the list.",
-        );
-        push_comment(
-            &mut out,
-            8,
-            "When true, commands are allowed only on servers in the list.",
-        );
-        push_bool_kv(
-            &mut out,
-            8,
-            "allowList",
-            self.proxy.not_allowed_command_servers.allow_list,
-        );
-        push_comment(
-            &mut out,
-            8,
-            "The backend servers controlled by proxy.notAllowedCommandServers.allowList.",
-        );
-        push_list_kv(
-            &mut out,
-            8,
-            "list",
-            &self.proxy.not_allowed_command_servers.list,
-        );
-
-        // 7. server (ServerConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "##########");
-        push_banner(&mut out, "# Server #");
-        push_banner(&mut out, "##########");
-        out.push('\n');
-        push_comment(&mut out, 0, "Controls server behavior.");
-        out.push_str("server:\n");
-        push_comment(
-            &mut out,
-            4,
-            "Reapplies a player's skin after a server resource pack loads or fails.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Resource-pack changes can reset player skins. Disable this option only if another plugin handles the reset.",
-        );
-        push_bool_kv(&mut out, 4, "resourcePackFix", self.server.resource_pack_fix);
-        push_comment(
-            &mut out,
-            4,
-            "Dismounts a mounted or seated player before a skin update.",
-        );
-        push_comment(&mut out, 4, "This action prevents synchronization problems.");
-        push_bool_kv(
-            &mut out,
-            4,
-            "dismountPlayerOnSkinUpdate",
-            self.server.dismount_player_on_skin_update,
-        );
-        push_comment(&mut out, 4, "Remounts a player after the skin update.");
-        push_comment(
-            &mut out,
-            4,
-            "This option requires server.dismountPlayerOnSkinUpdate.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Disable it only if a ride or sit plugin manages the player's mount.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "remountPlayerOnSkinUpdate",
-            self.server.remount_player_on_skin_update,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Dismounts all passengers from a player before a skin update.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "This action prevents synchronization problems in ride plugins.",
-        );
-        push_bool_kv(
-            &mut out,
+            o,
             4,
             "dismountPassengersOnSkinUpdate",
             self.server.dismount_passengers_on_skin_update,
         );
-        out.push_str("    sound:\n");
-        push_comment(
-            &mut out,
-            8,
-            "Plays a sound when /skin changes a player's skin.",
-        );
-        push_bool_kv(&mut out, 8, "enabled", self.server.sound.enabled);
-        push_comment(
-            &mut out,
-            8,
-            "The sound that plays after /skin changes a player's skin.",
-        );
-        push_comment(&mut out, 8, "Sound format and values:");
-        push_comment(
-            &mut out,
-            8,
-            "https://javadoc.io/static/com.github.cryptomorin/XSeries/11.0.0/com/cryptomorin/xseries/XSound.html#parse(java.lang.String)",
-        );
-        push_str_kv(&mut out, 8, "value", &self.server.sound.value);
-        push_comment(
-            &mut out,
-            4,
-            "Controls how SkinsRestorer works with proxies.",
-        );
-        out.push_str("    proxyMode:\n");
-        push_comment(
-            &mut out,
-            8,
-            "Controls proxy mode. Valid values are ENABLED, DISABLED, and AUTO.",
-        );
-        push_comment(
-            &mut out,
-            8,
-            "AUTO detects proxy mode from the server configuration.",
-        );
-        push_str_kv(
-            &mut out,
-            8,
-            "detection",
-            self.server.proxy_mode.detection.as_str(),
-        );
-        push_comment(
-            &mut out,
-            8,
-            "Enables server-side calls to the SkinsRestorer API in proxy mode.",
-        );
-        push_comment(
-            &mut out,
-            8,
-            "This option requires database storage. It does not work with file storage.",
-        );
-        push_bool_kv(&mut out, 8, "api", self.server.proxy_mode.api);
+        o.push_str("    sound:\n");
+        push_comments(o, 8, &["Plays a sound to the player when /skin changed their skin."]);
+        push_bool_kv(o, 8, "enabled", self.server.sound.enabled);
+        push_comments(o, 8, &[
+            "Format: SOUND_NAME, volume, pitch. A Bukkit-style name (ENTITY_PLAYER_TELEPORT) or a",
+            "Minecraft sound id (minecraft:entity.player.teleport) both work.",
+        ]);
+        push_str_kv(o, 8, "value", &self.server.sound.value);
+        o.push_str("    proxyMode:\n");
+        push_comments(o, 8, &[
+            "Backend mode for a Velocity or BungeeCord network that runs SkinsRestorer on the proxy:",
+            "the proxy sets the skins and this server only applies them (no /skin commands here).",
+            "ENABLED or DISABLED. AUTO cannot ask Pumpkin whether it runs behind a proxy, so it means",
+            "DISABLED unless the file enableProxyMode.txt exists in the data folder. Restart after changing.",
+        ]);
+        push_str_kv(o, 8, "detection", self.server.proxy_mode.detection.as_str());
 
-        // 8. login (LoginConfig.java)
-        out.push('\n');
-        out.push_str("login:\n");
-        push_comment(
-            &mut out,
-            4,
-            "Stops the skin update when an AntiBot plugin cancels the login event.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Keep this option enabled unless your AntiBot plugin requires different behavior.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "noSkinIfLoginCanceled",
-            self.login.no_skin_if_login_canceled,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Applies the stored skin to paid accounts that join an online-mode server.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "alwaysApplyPremium",
-            self.login.always_apply_premium,
-        );
-        out.push_str("    offlineModeWarning:\n");
-        push_comment(
-            &mut out,
-            8,
-            "Shows offline-mode players one warning about launchers that override SkinsRestorer skins.",
-        );
-        push_comment(
-            &mut out,
-            8,
-            "SkinsRestorer cannot identify the player's launcher. Players can hide the warning with /skin notification ignore-cracked-client.",
-        );
-        push_bool_kv(
-            &mut out,
-            8,
-            "enabled",
-            self.login.offline_mode_warning_enabled,
-        );
+        // login
+        o.push('\n');
+        o.push_str("login:\n");
+        push_comments(o, 4, &[
+            "Skips the skin of a player whose login another plugin (e.g. an anti-bot) cancelled.",
+        ]);
+        push_bool_kv(o, 4, "noSkinIfLoginCanceled", self.login.no_skin_if_login_canceled);
+        push_comments(o, 4, &[
+            "On an online-mode server, applies a stored skin to players with a paid account too.",
+        ]);
+        push_bool_kv(o, 4, "alwaysApplyPremium", self.login.always_apply_premium);
+        o.push_str("    offlineModeWarning:\n");
+        push_comments(o, 8, &[
+            "On an offline-mode server, tells each player once that some launchers replace skins",
+            "on their side. Players hide it with /skin notification ignore-cracked-client.",
+        ]);
+        push_bool_kv(o, 8, "enabled", self.login.offline_mode_warning_enabled);
 
-        // 9. api (APIConfig.java)
-        out.push('\n');
-        out.push_str("api:\n");
-        push_comment(
-            &mut out,
-            4,
-            "Add a MineSkin API key to reduce request times.",
-        );
-        push_comment(&mut out, 4, "Request a key at https://mineskin.org/apikey");
-        push_comment(
-            &mut out,
-            4,
-            "MineSkin offers 10% off your first three months (all plans except Lite) with the coupon SKINSRESTORER10.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "All plans other than Lite include cape generation, higher limits, and other exclusive features.",
-        );
-        push_comment(&mut out, 4, "The API key is optional.");
-        push_str_kv(&mut out, 4, "mineskinAPIKey", &self.api.mineskin_api_key);
-        push_comment(
-            &mut out,
-            4,
-            "SkinsRestorer uses MineSkin to generate usable skins from links.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "By default, MineSkin shows generated skins in its public gallery.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enable this option to hide generated skins from the gallery.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "mineskinSecretSkins",
-            self.api.mineskin_secret_skins,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "SkinsRestorer provides a list of recommended skins.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Players can use these skins through /skin random and the /skins GUI.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Disable this option to stop loading or downloading recommended skins.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The /skin random command does not work when this option is disabled.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "fetchRecommendedSkins",
-            self.api.fetch_recommended_skins,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "The time window, in seconds, for each batch of Mojang API requests.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "A batch ends when this time expires or when it contains 10 requests.",
-        );
-        push_comment(&mut out, 4, "The default value is 1 second.");
-        push_int_kv(
-            &mut out,
-            4,
-            "mojangBatchWindowSeconds",
-            self.api.mojang_batch_window_seconds,
-        );
-        push_comment(&mut out, 4, "Enables Ely.by as a skin provider.");
-        push_comment(
-            &mut out,
-            4,
-            "When enabled, SkinsRestorer gets player skins from Ely.by instead of Mojang.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enable this option only if your server uses Ely.by accounts.",
-        );
-        push_bool_kv(&mut out, 4, "elyByEnabled", self.api.ely_by_enabled);
+        // api
+        o.push('\n');
+        o.push_str("api:\n");
+        push_comments(o, 4, &[
+            "MineSkin turns image URLs (/skin url) into signed skins. An API key is optional and gives",
+            "faster requests; get one at https://mineskin.org/apikey. Never share it.",
+        ]);
+        push_str_kv(o, 4, "mineskinAPIKey", &self.api.mineskin_api_key);
+        push_comments(o, 4, &["Keeps skins generated through MineSkin out of its public gallery."]);
+        push_bool_kv(o, 4, "mineskinSecretSkins", self.api.mineskin_secret_skins);
+        push_comments(o, 4, &[
+            "Downloads the list of recommended skins (/skin random, the /skins GUI).",
+            "When false, /skin random does not work.",
+        ]);
+        push_bool_kv(o, 4, "fetchRecommendedSkins", self.api.fetch_recommended_skins);
+        push_comments(o, 4, &[
+            "Mojang name lookups are sent in batches of up to 10; a batch waits at most this many seconds.",
+        ]);
+        push_int_kv(o, 4, "mojangBatchWindowSeconds", self.api.mojang_batch_window_seconds);
+        push_comments(o, 4, &[
+            "Takes player skins from Ely.by instead of Mojang. Only for servers that use Ely.by accounts.",
+        ]);
+        push_bool_kv(o, 4, "elyByEnabled", self.api.ely_by_enabled);
 
-        // 10. advanced (AdvancedConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "###############");
-        push_banner(&mut out, "# Danger Zone #");
-        push_banner(&mut out, "###############");
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "CAUTION: These options change advanced behavior. Change them only to solve a specific problem.",
-        );
-        out.push_str("advanced:\n");
-        push_comment(&mut out, 4, "WARNING:");
-        push_comment(
-            &mut out,
-            4,
-            "When enabled, SkinsRestorer does not apply skins when players join.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enable this only if another plugin runs /skin apply after the resource-pack prompt.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "disableOnJoinSkins",
-            self.advanced.disable_on_join_skins,
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enables the Paper join event integration for immediate skins when players join.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "This integration also reapplies skins after a resource pack loads.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "If players have long loading screens, disable this option.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "enablePaperJoinListener",
-            self.advanced.enable_paper_join_listener,
-        );
-        push_comment(&mut out, 4, "CAUTION:");
-        push_comment(
-            &mut out,
-            4,
-            "This option teleports players to a distant location and back during a skin refresh.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Use this workaround only when broken vanish support prevents normal skin refreshes.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Arclight is one platform that can require this workaround.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "teleportRefresh",
-            self.advanced.teleport_refresh,
-        );
-        push_comment(&mut out, 4, "WARNING:");
-        push_comment(
-            &mut out,
-            4,
-            "When enabled, SkinsRestorer does not connect to external services.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Mojang skins, player UUID lookups, skin URLs, and update checks will not work.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "SkinsRestorer will only be able to access already downloaded skins.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Enable this option only on servers without internet access.",
-        );
-        push_bool_kv(&mut out, 4, "noConnections", self.advanced.no_connections);
-        push_comment(
-            &mut out,
-            4,
-            "When enabled, SkinsRestorer uses player-head components in chat messages.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "Some server platforms and plugins do not support these components.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "This limitation is more common on older servers.",
-        );
-        push_bool_kv(
-            &mut out,
-            4,
-            "playerHeadChatObjects",
-            self.advanced.player_head_chat_objects,
-        );
+        // advanced
+        o.push('\n');
+        push_section(o, "Advanced");
+        push_comments(o, 0, &["Change these only to solve a specific problem."]);
+        o.push_str("advanced:\n");
+        push_comments(o, 4, &[
+            "When true, no skin is applied when players join (another plugin runs /skin apply).",
+        ]);
+        push_bool_kv(o, 4, "disableOnJoinSkins", self.advanced.disable_on_join_skins);
+        push_comments(o, 4, &[
+            "When true, the plugin makes no network connections at all (Mojang, MineSkin, Ely.by,",
+            "recommended skins, update check); only skins already stored can be used.",
+        ]);
+        push_bool_kv(o, 4, "noConnections", self.advanced.no_connections);
+        push_comments(o, 4, &[
+            "Shows the skin's head in chat messages. Pumpkin's plugin text API cannot show heads yet,",
+            "so for now this has no visible effect.",
+        ]);
+        push_bool_kv(o, 4, "playerHeadChatObjects", self.advanced.player_head_chat_objects);
 
-        // 11. dev (DevConfig.java)
-        out.push('\n');
-        push_comment(&mut out, 0, "Update settings");
-        push_comment(
-            &mut out,
-            0,
-            "WARNING: Outdated versions do not receive support and can contain known security problems.",
-        );
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "To disable all automatic updates, create this file:",
-        );
-        push_comment(&mut out, 0, "./plugins/SkinsRestorer/noautoupdate.txt");
-        out.push('\n');
-        push_banner(&mut out, "################");
-        push_banner(&mut out, "# Developer options #");
-        push_banner(&mut out, "################");
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "Enable these options only when a SkinsRestorer developer asks you to.",
-        );
-        out.push_str("dev:\n");
-        push_comment(
-            &mut out,
-            4,
-            "Enables debug messages for API requests and other plugin activity.",
-        );
-        push_bool_kv(&mut out, 4, "debug", self.dev.debug);
+        // dev
+        o.push('\n');
+        o.push_str("dev:\n");
+        push_comments(o, 4, &[
+            "/sr status also lists the checks that succeeded, not only the failed ones.",
+        ]);
+        push_bool_kv(o, 4, "debug", self.dev.debug);
 
-        // 12. pumpkin (PumpkinSkins-specific options, PARITY D8 / Plan D6)
-        out.push('\n');
-        push_banner(&mut out, "################");
-        push_banner(&mut out, "# PumpkinSkins #");
-        push_banner(&mut out, "################");
-        out.push('\n');
-        push_comment(
-            &mut out,
-            0,
-            "Options specific to the Pumpkin MC port. Unknown to Java SkinsRestorer and ignored by it.",
-        );
-        out.push_str("pumpkin:\n");
-        push_comment(
-            &mut out,
-            4,
-            "How to refresh a player's own skin live. Valid values are TRANSFER and NOTICE.",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "TRANSFER (default) reconnects the player automatically with the transfer packet (needs accepts_transfers = true in pumpkin.toml).",
-        );
-        push_comment(
-            &mut out,
-            4,
-            "NOTICE only tells the player to reconnect. Without a usable host (see transferHost) TRANSFER falls back to NOTICE.",
-        );
-        push_str_kv(&mut out, 4, "selfRefresh", self.pumpkin.self_refresh.as_str());
-        push_comment(
-            &mut out,
-            4,
-            "Host used for TRANSFER self-refresh. Leave empty to use the address the player connected with (the handshake address).",
-        );
-        push_str_kv(&mut out, 4, "transferHost", &self.pumpkin.transfer_host);
-        push_comment(
-            &mut out,
-            4,
-            "Port used for TRANSFER self-refresh (1..65535). The server does not tell plugins the port the player connected to, so set it when the server does not listen on 25565.",
-        );
-        push_int_kv(&mut out, 4, "transferPort", self.pumpkin.transfer_port);
-        push_comment(
-            &mut out,
-            4,
-            "Fallback limbo world name used when refreshing players across dimensions.",
-        );
-        push_str_kv(&mut out, 4, "limboWorld", &self.pumpkin.limbo_world);
-
-        // Footer (CommentsConfig.java)
-        out.push('\n');
-        push_banner(&mut out, "# End #");
-        out.push('\n');
-        push_comment(&mut out, 0, "Useful tools:");
-        push_comment(&mut out, 0, "");
-        push_comment(&mut out, 0, "SkinFile Generator:");
-        push_comment(
-            &mut out,
-            0,
-            "Upload a custom skin and download a .skin file for the SkinsRestorer skins folder.",
-        );
-        push_comment(&mut out, 0, "https://generator.skinsrestorer.net");
-        push_comment(&mut out, 0, "");
-        push_comment(&mut out, 0, "SkinSystem:");
-        push_comment(
-            &mut out,
-            0,
-            "Host a website that connects to AuthMe and lets players upload custom skins.",
-        );
-        push_comment(
-            &mut out,
-            0,
-            "https://github.com/SkinsRestorer/SkinSystem",
-        );
-        push_comment(&mut out, 0, "");
-        push_banner(&mut out, "# Useful Links #");
-        push_comment(&mut out, 0, "PumpkinSkins (source, releases, issues): https://github.com/Kuroizawa/PumpkinSkins");
-        push_comment(&mut out, 0, "SkinsRestorer, the plugin this is a port of: https://skinsrestorer.net");
-        push_comment(&mut out, 0, "SkinsRestorer docs (same options): https://skinsrestorer.net/docs");
-
+        // pumpkin
+        o.push('\n');
+        push_section(o, "Pumpkin");
+        push_comments(o, 0, &["Options of PumpkinSkins itself (SkinsRestorer has no such section)."]);
+        o.push_str("pumpkin:\n");
+        push_comments(o, 4, &[
+            "A player sees their own new skin only after reconnecting.",
+            "TRANSFER reconnects them automatically (needs accepts_transfers = true in pumpkin.toml);",
+            "NOTICE only tells them to rejoin. Without a usable host TRANSFER falls back to NOTICE.",
+        ]);
+        push_str_kv(o, 4, "selfRefresh", self.pumpkin.self_refresh.as_str());
+        push_comments(o, 4, &[
+            "Host for TRANSFER. Empty: the address the player connected with.",
+        ]);
+        push_str_kv(o, 4, "transferHost", &self.pumpkin.transfer_host);
+        push_comments(o, 4, &[
+            "Port for TRANSFER (1-65535). Plugins cannot see the port the player connected to,",
+            "so set it when the server does not listen on 25565.",
+        ]);
+        push_int_kv(o, 4, "transferPort", self.pumpkin.transfer_port);
+        push_comments(o, 4, &[
+            "The empty world the plugin creates for refreshing a skin for the other players",
+            "(the player is moved there and straight back). Restart after changing.",
+        ]);
+        push_str_kv(o, 4, "limboWorld", &self.pumpkin.limbo_world);
         out
+    }
+}
+
+fn render_gui_section(out: &mut String, key: &str, what: &str, s: &super::GuiSectionConfig) {
+    let _ = writeln!(out, "    {key}:");
+    push_comments(out, 8, &[&format!("Shows {what} in the /skins GUI.")]);
+    push_bool_kv(out, 8, "enabled", s.enabled);
+    push_comments(out, 8, &["Position of this group relative to the other groups."]);
+    push_int_kv(out, 8, "index", s.index);
+    push_comments(out, 8, &["When true, only the entries of the list below are shown."]);
+    push_bool_kv(out, 8, "onlyShowList", s.only_show_list);
+    push_list_kv(out, 8, "list", &s.list);
+}
+
+fn push_section(out: &mut String, title: &str) {
+    let bar = "#".repeat(title.len().saturating_add(4));
+    push_banner(out, &bar);
+    let _ = writeln!(out, "# {title} #");
+    push_banner(out, &bar);
+    out.push('\n');
+}
+
+fn push_comments(out: &mut String, indent: usize, lines: &[&str]) {
+    for line in lines {
+        push_comment(out, indent, line);
     }
 }
 

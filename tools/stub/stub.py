@@ -24,7 +24,7 @@ LOG = None
 HOSTS = {
     "api.minecraftservices.com", "api.mojang.com", "sessionserver.mojang.com",
     "eclipse.skinsrestorer.net", "account.ely.by", "skinsystem.ely.by", "api.mineskin.org",
-    "axolotl.skinsrestorer.net", "bytebin.lucko.me", "cool-skins.skinsrestorer.net", "api.github.com",
+    "axolotl.skinsrestorer.net", "cool-skins.skinsrestorer.net", "api.github.com",
 }
 
 
@@ -82,11 +82,9 @@ def respond_ok(host, method, path, body):
         return js({"success": True, "skin": {"uuid": md5hex(url), "texture": {"data": {"value": p["value"], "signature": p["signature"]}}},
                    "rateLimit": {"next": {"relative": 10}}})
     if host == "api.github.com":
-        # releases/latest: a version far ahead of the plugin's, with the jar asset
+        # releases/latest: a version far ahead of the plugin's, with the wasm asset
         return js({"tag_name": "15.99.0", "name": "15.99.0",
-                   "assets": [{"id": 1, "name": "SkinsRestorer.jar", "url": "https://stub/a", "browser_download_url": "https://stub/a.jar"}]})
-    if host == "bytebin.lucko.me":
-        return js({"key": "stubkey1"}, 201)
+                   "assets": [{"id": 1, "name": "pumpkin_skins.wasm", "url": "https://stub/a", "browser_download_url": "https://stub/pumpkin_skins.wasm"}]})
     if host == "cool-skins.skinsrestorer.net":
         return js([])
     return js({"error": "unknown host"}, 404)

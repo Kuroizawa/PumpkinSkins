@@ -6,7 +6,6 @@
 //! needs the network or a storage sweep is a job (`jobs.rs`) whose completion resumes the runner
 //! (`on_job`). A runner of a player who left is dropped silently (B6).
 
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use pumpkin_plugin_api::command::{
@@ -29,10 +28,6 @@ use skins_core::commands::{
     Sender, dispatch, suggest,
 };
 use skins_core::commands::run::{LogKind, pre_check};
-use skins_core::connections::dump::{
-    DumpBuildInfo, DumpEnvironmentInfo, DumpInfo, DumpOsInfo, DumpPlatformInfo, DumpPluginEntry,
-    build_dump_plugin_info, build_dump_request, parse_dump_response,
-};
 use skins_core::connections::service_checker::ServiceCheckerMachine;
 use skins_core::messages::Message;
 use skins_core::model::{SkinProperty, get_skin_texture_hash};
@@ -52,8 +47,8 @@ use crate::util::{now_secs, to_uuid, to_wit};
 /// real checks run in the dispatcher and the Java "no permission" text is shown (spec06 §2.4).
 pub const GATE: &str = "PumpkinSkins:command";
 
-/// Proxy-backend mode (spec06 §4.32, decided at start): only `/sr`, `/sr help`, `/sr status` and
-/// `/sr dump` exist then (`SRProxyCommand`).
+/// Proxy-backend mode (spec06 §4.32, decided at start): only `/sr`, `/sr help` and `/sr status`
+/// exist then (`SRProxyCommand`).
 fn proxy_mode() -> bool {
     crate::state::is_proxy_mode()
 }
@@ -197,7 +192,7 @@ fn root_description(root: Root) -> &'static str {
     match root {
         Root::Skin => "Change your skin",
         Root::Skins => "Open the skins menu",
-        Root::Sr => "SkinsRestorer administration",
+        Root::Sr => "PumpkinSkins administration",
         Root::Skull => "Get a skull",
     }
 }
@@ -258,7 +253,7 @@ pub fn run_line(server: &Server, root: Root, line: &str, sender: &Sender, has: &
             return;
         }
     };
-    if proxy_mode() && !matches!(parsed.cmd, Cmd::Sr | Cmd::SrHelp | Cmd::SrHelpQuery | Cmd::SrStatus | Cmd::SrDump) {
+    if proxy_mode() && !matches!(parsed.cmd, Cmd::Sr | Cmd::SrHelp | Cmd::SrHelpQuery | Cmd::SrStatus) {
         return;
     }
     let bypass = sender.uuid().is_none() || has(Perm::BypassCooldown);
@@ -304,52 +299,6 @@ fn resolve_perms(server: &Server, sender: &Sender, nodes: &[String]) -> Option<P
     }
 }
 
-/// The platform section of the dump (A6): what the host exposes is the server version, and with
-/// the `sys.info.os` permission the operating system. The plugin list is not available through
-/// the API (PARITY A6), so it only holds this plugin.
-fn dump_request(server: &Server) -> Option<skins_core::connections::http::HttpRequest> {
-    let sys = server.get_sys_info();
-    with_core(|c| {
-        let info = DumpInfo {
-            build_info: DumpBuildInfo {
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                commit: env!("PUMPKINSKINS_COMMIT").to_string(),
-                branch: env!("PUMPKINSKINS_BRANCH").to_string(),
-                build_time: env!("PUMPKINSKINS_BUILD_TIME").to_string(),
-                ci_name: "unknown".to_string(),
-                ci_build_number: "unknown".to_string(),
-            },
-            plugin_info: build_dump_plugin_info(&c.cfg, Some(proxy_mode())),
-            environment_info: DumpEnvironmentInfo {
-                hybrid: false,
-                platform: "pumpkin".to_string(),
-                platform_type: "server".to_string(),
-            },
-            platform_info: DumpPlatformInfo {
-                platform_name: "Pumpkin".to_string(),
-                platform_vendor: "Pumpkin MC".to_string(),
-                platform_version: sys.pumpkin_version.clone(),
-                plugins: vec![DumpPluginEntry {
-                    enabled: true,
-                    id: "PumpkinSkins".to_string(),
-                    name: "PumpkinSkins".to_string(),
-                    version: env!("CARGO_PKG_VERSION").to_string(),
-                    entry_point: "wasm".to_string(),
-                    links: BTreeMap::new(),
-                    authors: vec!["PumpkinSkins Contributors".to_string()],
-                }],
-            },
-            os_info: DumpOsInfo {
-                name: sys.os_name.clone().unwrap_or_else(|| std::env::consts::OS.to_string()),
-                version: sys.os_version.clone().unwrap_or_default(),
-                arch: std::env::consts::ARCH.to_string(),
-            },
-        };
-        build_dump_request(&info, c.cfg.advanced.no_connections, &c.user_agent)
-    })?
-    .ok()
-}
-
 fn start_need(server: &Server, id: u64, sender: &Sender, need: Need) -> Next {
     let kind = Kind::Command { id };
     match need {
@@ -388,13 +337,6 @@ fn start_need(server: &Server, id: u64, sender: &Sender, need: Need) -> Next {
                 Next::Spawned
             }
             None => Next::Abort,
-        },
-        Need::Dump => match dump_request(server) {
-            Some(req) => {
-                jobs::spawn(kind, Machine::Raw(Some(req)));
-                Next::Spawned
-            }
-            None => Next::Now(Answer::Dump(Err("could not build the dump request".to_string()))),
         },
         Need::Reload => {
             crate::boot::reload();
@@ -506,11 +448,7 @@ pub fn on_job(server: &Server, id: u64, out: Output) {
         Output::CacheUuid(r) => Answer::CacheUuid(r),
         Output::Status(r) => Answer::Status(r),
         Output::Purge(ok) => Answer::Purged(ok),
-        Output::Raw(r) => Answer::Dump(match r {
-            Ok(resp) => parse_dump_response(&resp).map_err(|e| e.to_string()),
-            Err(e) => Err(e),
-        }),
-        Output::PlayerSkin(_) | Output::Recs => return,
+        Output::PlayerSkin(_) | Output::Recs | Output::Raw(_) => return,
     };
     drive(server, active, answer);
 }

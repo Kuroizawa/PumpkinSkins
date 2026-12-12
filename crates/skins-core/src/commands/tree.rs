@@ -107,7 +107,6 @@ pub enum Cmd {
     SrCreateCustomVariant,
     SrSetCustomName,
     SrPurgeOldData,
-    SrDump,
     Skull,
     SkullHelp,
     SkullHelpQuery,
@@ -265,7 +264,6 @@ pub const DEFS: &[Def] = &[
     d(Cmd::SrCreateCustomVariant, RSr, &[N::L(&["createcustom"]), N::A("skinName", K::Word), N::A("skinInput", K::Quoted), VARIANT], Perm::SrCreateCustom, Any, None, Some(M::HelpSrCreateCustom)),
     d(Cmd::SrSetCustomName, RSr, &[N::L(&["setcustomname"]), N::A("skinName", K::Word), N::A("displayName", K::Greedy)], Perm::SrCreateCustom, Any, None, Some(M::HelpSrCreateCustom)),
     console_only(d(Cmd::SrPurgeOldData, RSr, &[N::L(&["purgeolddata"]), N::A("days", K::Int)], Perm::SrPurgeOldData, Any, None, Some(M::HelpSrPurgeOldData))),
-    d(Cmd::SrDump, RSr, &[N::L(&["dump"])], Perm::SrDump, Any, None, Some(M::HelpSrDump)),
     // /skull
     d(Cmd::Skull, RSkull, &[], Perm::Skull, Any, None, None),
     hidden(d(Cmd::SkullHelp, RSkull, &[HELP], Perm::Skull, Any, None, Some(M::HelpSkull))),
@@ -829,7 +827,7 @@ mod tests {
             assert!(seen.insert(d.cmd), "{:?} twice", d.cmd);
             assert_eq!(Cmd::def(d.cmd).cmd, d.cmd);
         }
-        assert_eq!(DEFS.len(), 58);
+        assert_eq!(DEFS.len(), 57);
     }
 
     #[test]

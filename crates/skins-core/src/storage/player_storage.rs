@@ -374,6 +374,27 @@ impl GetSkinForPlayerMachine {
         std::mem::take(&mut self.logs)
     }
 
+    /// The player this machine resolves.
+    #[must_use]
+    pub fn uuid(&self) -> Uuid {
+        self.uuid
+    }
+
+    /// The name of the player this machine resolves.
+    #[must_use]
+    pub fn player_name(&self) -> &str {
+        &self.player_name
+    }
+
+    /// Mark the player as a Bedrock player (Java asks `FloodgateUtil.isFloodgateBedrockPlayer(uuid)`
+    /// inside `getSkinForPlayer`, so every caller gets the rule; the plugin decides it from the uuid
+    /// when the job is spawned). Only effective before the first step.
+    pub fn set_bedrock(&mut self, is_bedrock: bool) {
+        if matches!(self.state, GetSkinForPlayerState::Start) {
+            self.is_bedrock = is_bedrock;
+        }
+    }
+
     /// Advance the join-time resolution chain.
     #[allow(clippy::too_many_arguments)]
     pub fn step<A: StorageAdapter, R: Rng>(
@@ -418,16 +439,34 @@ impl GetSkinForPlayerMachine {
                     })));
                 }
 
-                // Step 2: Floodgate / Bedrock player.
+                // Step 2: Bedrock player (PARITY D15; Java: the Floodgate rule, which stops here).
+                // On Pumpkin a Bedrock player has no `textures` at all, so Java viewers see
+                // Steve/Alex: the default skins apply like for any player without a skin. Never
+                // the own-skin lookup: a Bedrock name is not a Java account name (`platform`).
                 if self.is_bedrock {
                     self.logs.push(StorageLog::new(
                         LogLevel::Debug,
                         format!(
-                            "Player {} is a Floodgate player, not searching for java skin.",
+                            "Player {} is a Bedrock player, not searching for a Java skin by name.",
                             self.player_name
                         ),
                     ));
-                    return HttpStep::Done(Ok(None));
+                    if !storage_cfg.default_skins.enabled {
+                        return HttpStep::Done(Ok(None));
+                    }
+                    return self.start_default_skin(
+                        adapter,
+                        storage_cfg,
+                        recommendations,
+                        mojang_settings,
+                        mojang_backoff,
+                        mineskin_settings,
+                        mineskin_limiter,
+                        metrics,
+                        rng,
+                        now_secs,
+                        now_ms,
+                    );
                 }
 
                 // Step 3: Online-mode player without login.alwaysApplyPremium.
@@ -900,6 +939,129 @@ mod tests {
         );
     }
 
+    /// First step of a resolution with fresh limiters (`now` = 1 000 s).
+    fn first_step(
+        m: &mut GetSkinForPlayerMachine,
+        adapter: &mut FileAdapter<MemFs>,
+        storage_cfg: &StorageConfig,
+        login_cfg: &LoginConfig,
+    ) -> HttpStep<Result<Option<PlayerStorageResult>, SkinsError>> {
+        m.step(
+            HttpEvent::Wake,
+            adapter,
+            storage_cfg,
+            login_cfg,
+            &RecommendationsState::new(),
+            &mojang_cfg(),
+            &mut RateLimitBackoff::default(),
+            &mineskin_cfg(),
+            &mut MineSkinLimiter::new(),
+            &mut MetricsCounter::new(),
+            &mut SplitMix64::new(1),
+            1_000,
+            1_000_000,
+        )
+    }
+
+    /// PARITY D15 matrix: a Bedrock player never gets the own-skin lookup by name, whatever the
+    /// online mode and `login.alwaysApplyPremium` say; without default skins nothing is resolved.
+    #[test]
+    fn bedrock_without_default_skins_resolves_nothing_and_requests_nothing() {
+        let mut adapter = open_adapter();
+        let storage_cfg = StorageConfig::default();
+        assert!(!storage_cfg.default_skins.enabled);
+        let p = Uuid::parse_str("00000000-0000-0000-0000-0000000000b1").unwrap();
+        for online in [false, true] {
+            for always in [false, true] {
+                let login_cfg = LoginConfig {
+                    always_apply_premium: always,
+                    ..LoginConfig::default()
+                };
+                let mut m = GetSkinForPlayerMachine::for_property(p, "Some_Player", online, true);
+                assert_eq!(
+                    first_step(&mut m, &mut adapter, &storage_cfg, &login_cfg),
+                    HttpStep::Done(Ok(None)),
+                    "online={online} always={always}"
+                );
+                let logs = m.take_logs();
+                assert!(logs.iter().any(|l| l.message.contains("is a Bedrock player")));
+            }
+        }
+        // The same Java player (offline mode) would look their name up at Mojang.
+        let mut java = GetSkinForPlayerMachine::for_property(p, "Some_Player", false, false);
+        assert!(matches!(
+            first_step(&mut java, &mut adapter, &storage_cfg, &LoginConfig::default()),
+            HttpStep::Request(_)
+        ));
+    }
+
+    /// Default skins apply to a Bedrock player, also when `applyForPremium` is off and the
+    /// server is in online mode (a Bedrock player has no Mojang skin to keep).
+    #[test]
+    fn bedrock_gets_default_skin_regardless_of_online_mode_and_apply_for_premium() {
+        let mut adapter = open_adapter();
+        let mut storage_cfg = StorageConfig::default();
+        storage_cfg.default_skins.enabled = true;
+        storage_cfg.default_skins.apply_for_premium = false;
+        storage_cfg.default_skins.list = vec!["steve".to_string()];
+        let steve = HardcodedSkins::steve().unwrap();
+        let p = Uuid::parse_str("00000000-0000-0000-0000-0000000000b2").unwrap();
+        for online in [false, true] {
+            let mut m = GetSkinForPlayerMachine::for_property(p, "Some_Player", online, true);
+            assert_eq!(
+                first_step(&mut m, &mut adapter, &storage_cfg, &LoginConfig::default()),
+                HttpStep::Done(Ok(Some(PlayerStorageResult {
+                    identifier: steve.identifier.clone(),
+                    property: Some(steve.property.clone()),
+                }))),
+                "online={online}"
+            );
+        }
+        // The identifier-only variant (`/skin` info paths) follows the same chain.
+        let mut m_id = GetSkinForPlayerMachine::for_id(p, "Some_Player", false, true);
+        assert!(matches!(
+            first_step(&mut m_id, &mut adapter, &storage_cfg, &LoginConfig::default()),
+            HttpStep::Done(Ok(Some(PlayerStorageResult { .. })))
+        ));
+    }
+
+    /// A stored skin wins for Bedrock players exactly as for Java players (step 1).
+    #[test]
+    fn bedrock_with_stored_skin_gets_it() {
+        let mut adapter = open_adapter();
+        let mut storage_cfg = StorageConfig::default();
+        storage_cfg.default_skins.enabled = true;
+        storage_cfg.default_skins.list = vec!["steve".to_string()];
+        let alex = HardcodedSkins::alex().unwrap();
+        let p = Uuid::parse_str("00000000-0000-0000-0000-0000000000b3").unwrap();
+        PlayerStorage::set_skin_id_of_player(&mut adapter, p, alex.identifier.clone(), 1_000);
+        let mut m = GetSkinForPlayerMachine::for_property(p, "Some_Player", false, true);
+        assert_eq!(
+            first_step(&mut m, &mut adapter, &storage_cfg, &LoginConfig::default()),
+            HttpStep::Done(Ok(Some(PlayerStorageResult {
+                identifier: alex.identifier,
+                property: Some(alex.property),
+            })))
+        );
+    }
+
+    /// `set_bedrock` turns the rule on for machines built by callers that do not know the
+    /// platform (commands, API).
+    #[test]
+    fn set_bedrock_turns_the_rule_on() {
+        let mut adapter = open_adapter();
+        let storage_cfg = StorageConfig::default();
+        let p = Uuid::parse_str("00000000-0000-0000-0000-0000000000b4").unwrap();
+        let mut m = GetSkinForPlayerMachine::for_property(p, "Some_Player", false, false);
+        assert_eq!(m.uuid(), p);
+        assert_eq!(m.player_name(), "Some_Player");
+        m.set_bedrock(true);
+        assert_eq!(
+            first_step(&mut m, &mut adapter, &storage_cfg, &LoginConfig::default()),
+            HttpStep::Done(Ok(None))
+        );
+    }
+
     #[test]
     fn resolution_chain_bedrock_online_always_apply_premium_and_apply_for_premium() {
         let mut adapter = open_adapter();
@@ -917,7 +1079,9 @@ mod tests {
         let mut rng = SplitMix64::new(1);
         let p = Uuid::parse_str("00000000-0000-0000-0000-000000000099").unwrap();
 
+        // PARITY D15: a Bedrock player gets the default skin (Java's Floodgate rule returned none).
         let mut m_bedrock = GetSkinForPlayerMachine::for_property(p, ".BedrockUser", false, true);
+        let steve_default = HardcodedSkins::steve().unwrap();
         assert_eq!(
             m_bedrock.step(
                 HttpEvent::Wake,
@@ -934,7 +1098,10 @@ mod tests {
                 1_000,
                 1_000_000,
             ),
-            HttpStep::Done(Ok(None))
+            HttpStep::Done(Ok(Some(PlayerStorageResult {
+                identifier: steve_default.identifier,
+                property: Some(steve_default.property),
+            })))
         );
 
         let mut m_online = GetSkinForPlayerMachine::for_property(p, "OnlineUser", true, false);

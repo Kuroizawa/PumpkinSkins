@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.2
+
+The port copied SkinsRestorer too literally in places. This release replaces what only made sense on Java servers.
+
+- **Removed `/sr dump`** and the permission `PumpkinSkins:admincommand.dump`. The plugin no longer contacts
+  `bytebin.lucko.me` and no longer asks for the `sys.info.os` host permission.
+- **`config.yml` holds only options that work on Pumpkin** (63 keys instead of 81), with comments written for
+  this plugin. Removed: `database.*`, `commands.forceDefaultPermissions`, `proxy.notAllowedCommandServers.*`,
+  `server.resourcePackFix`, `server.proxyMode.api`, `advanced.enablePaperJoinListener`, `advanced.teleportRefresh`.
+  A SkinsRestorer or 1.0.x file is converted once: every value that still applies is kept, the old file is saved
+  as `config.yml.backup-<time>`, and one log line names what was dropped. Unknown keys and invalid values are
+  reported.
+- **Bedrock players** follow Pumpkin's rules, not Floodgate's: a stored skin, else the default skins, never a
+  lookup of the Bedrock name at Mojang (also for `/skin clear` and the API); no refresh; the `/skins` chest menu is
+  refused, because Bedrock inventory actions bypass it. Bedrock clients cannot be shown skins set by the plugin on
+  plugin API v0.1.
+- **Players behind Velocity/BungeeCord forwarding** are treated as online players: their own skin is no longer
+  replaced by a default skin, no lookup on every join, no cracked-launcher warning.
+- Messages say PumpkinSkins in all 60 languages, chat prefix `[PumpkinSkins]`; MineSkin requests identify as
+  `PumpkinSkins/MineSkinAPI`.
+- `noautoupdate.txt` now really switches the update check off.
+- Fixed two broken links in the `pt_BR` and `ru` locales.
+
 ## 1.0.1
 
 - The update check asked the SkinsRestorer repository and announced SkinsRestorer's version numbers and download

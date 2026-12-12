@@ -46,8 +46,11 @@ pub fn init(server: &Server) {
     if INITIALISED.swap(true, Ordering::Relaxed) {
         return;
     }
+    // `noautoupdate.txt` switches the check off (Java only stops the downloader, which this port
+    // does not have; a file that left the check running would do nothing here).
     if updater_disabled() {
         info!("{INFO_AUTO_UPDATER_DISABLED}");
+        return;
     }
     run_check(server, UpdateCause::Startup);
     schedule_next();
@@ -61,6 +64,9 @@ fn schedule_next() {
 
 /// The scheduled run (`Later::UpdateCheck`).
 pub fn scheduled(server: &Server) {
+    if updater_disabled() {
+        return;
+    }
     run_check(server, UpdateCause::Scheduled);
     schedule_next();
 }

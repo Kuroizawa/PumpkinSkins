@@ -59,14 +59,14 @@ or with `!` must not, be among the suggestions of the last completion; `=none` =
 restart of the server on the same data folder.
 
 Scenarios: `cmd_url_stub` (`/skin search|edit|upload|url|set <url>`, `/skull url`, `/sr createcustom <name> <url>`,
-`/sr setcustomname`, `/sr dump`, `/sr applyskin`), `cmd_purgeolddata` (seeded player files, only the old ones go),
+`/sr setcustomname`, `/sr applyskin`), `cmd_purgeolddata` (seeded player files, only the old ones go),
 `cmd_random`, `cmd_random_none`, `tab_complete` (`/skin`, `/sr`, `/skull`), `self_transfer` (default config),
 `self_notice`, `self_transfer_nohost`, `net_failures`, `net_midrequest`, `load_50_logins`, `reload_restart`
 (+ `.phase2`), `proxy_mode`, `proxy_marker_file`, `proxy_off`, `update_check`, `update_check_off`.
 
 ### The local stub and the test-only host map (never talks to a real service)
 
-`tools/stub/stub.py` answers every web service the plugin contacts (Mojang, Eclipse, Ely.by, MineSkin, bytebin, the
+`tools/stub/stub.py` answers every web service the plugin contacts (Mojang, Eclipse, Ely.by, MineSkin, the
 recommendations feed, GitHub releases). `scripts/bot-test.sh` starts it on `127.0.0.1:BOT_STUB_PORT` (default 25643)
 for a scenario with `# stub: on` and stops it by PID afterwards. It answers per host in a "mode" (`ok 500 429 429nr 404
 204 empty truncated wrongtype garbage redirect big slow hang drop`), switched by the `stub` step.
@@ -79,4 +79,4 @@ Do not create that file in a production data folder.
 
 Real-network checks stay read-only and SKIP on transport errors: the selftest `mojang_https_get`,
 `mojang_profile_lookup`, `update_check_release` and the scenarios `set_notch_signed` / `gui_clear` (Mojang name lookups).
-Uploads (MineSkin, bytebin) are only ever sent to the stub.
+Uploads (MineSkin) are only ever sent to the stub.

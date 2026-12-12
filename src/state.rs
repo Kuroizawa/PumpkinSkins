@@ -59,6 +59,9 @@ pub struct Marks {
     /// Players that logged in without online properties and still await the offline-mode warning
     /// (`OfflineModeWarningService.pendingWarnings`).
     pub pending_warnings: HashSet<Uuid>,
+    /// Online players and whether they are Bedrock players (`as_bedrock()` at the login event;
+    /// PARITY D15). Players not in here are judged by `skins_core::platform::looks_like_bedrock`.
+    pub bedrock: HashMap<Uuid, bool>,
     /// Counters for `skinsdebug info` and the experiments.
     pub round_trips_done: u64,
     pub transfers_done: u64,

@@ -175,8 +175,8 @@ mod tests {
                 Placeholder::unparsed("name", "Notch"),
                 Placeholder::parsed("request_time", "01 January 2026"),
             ],
-            Message::AdmincommandDumpSuccess | Message::SkinEditMessage => {
-                vec![Placeholder::parsed("url", "https://bytebin.lucko.me/abc")]
+            Message::SkinEditMessage => {
+                vec![Placeholder::parsed("url", "https://example.com/abc")]
             }
             Message::CommandServerNotAllowedMessage => {
                 vec![Placeholder::unparsed("server", "auth")]
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn bundled_locales_and_message_enum_consistency() {
-        assert_eq!(Message::ALL.len(), 190);
+        assert_eq!(Message::ALL.len(), 185);
         assert_eq!(BUNDLED_LOCALES.len(), 60);
 
         for msg in Message::ALL {
@@ -341,7 +341,7 @@ mod tests {
             Style::named_color(NamedColor::Yellow),
             vec![
                 Component::text("["),
-                Component::styled("SkinsRestorer", Style::named_color(NamedColor::DarkGreen)),
+                Component::styled("PumpkinSkins", Style::named_color(NamedColor::DarkGreen)),
                 Component::text("] "),
                 Component::styled(
                     "Your skin changed. ",
@@ -352,11 +352,11 @@ mod tests {
         assert_eq!(success_with_prefix, expected_success);
         assert_eq!(
             success_with_prefix.to_plain(),
-            "[SkinsRestorer] Your skin changed. "
+            "[PumpkinSkins] Your skin changed. "
         );
         assert_eq!(
             success_with_prefix.to_legacy(),
-            "§e[§2SkinsRestorer§e] §2Your skin changed. "
+            "§e[§2PumpkinSkins§e] §2Your skin changed. "
         );
 
         // With disable_prefix = true: PREFIX_FORMAT is skipped, SUCCESS_GENERIC <dark_green> remains
@@ -401,7 +401,7 @@ mod tests {
             Style::named_color(NamedColor::Yellow),
             vec![
                 Component::text("["),
-                Component::styled("SkinsRestorer", Style::named_color(NamedColor::DarkGreen)),
+                Component::styled("PumpkinSkins", Style::named_color(NamedColor::DarkGreen)),
                 Component::text("] "),
                 expected_error_body.clone(),
             ],
@@ -409,11 +409,11 @@ mod tests {
         assert_eq!(error_with_prefix, expected_error);
         assert_eq!(
             error_with_prefix.to_plain(),
-            "[SkinsRestorer] Error: You have no previous skin to restore."
+            "[PumpkinSkins] Error: You have no previous skin to restore."
         );
         assert_eq!(
             error_with_prefix.to_legacy(),
-            "§e[§2SkinsRestorer§e] §4Error§8: §cYou have no previous skin to restore."
+            "§e[§2PumpkinSkins§e] §4Error§8: §cYou have no previous skin to restore."
         );
 
         let error_no_prefix =
@@ -551,12 +551,12 @@ mod tests {
 
         let rendered = render_pumpkin_message(&repo, &en, PumpkinMessage::SelfRefreshNotice, &[], false)
             .expect("default notice");
-        assert!(rendered.to_plain().starts_with("[SkinsRestorer] "));
+        assert!(rendered.to_plain().starts_with("[PumpkinSkins] "));
         assert!(rendered.to_plain().contains("Rejoin"));
 
         let no_prefix = render_pumpkin_message(&repo, &en, PumpkinMessage::SelfRefreshNotice, &[], true)
             .expect("no prefix notice");
-        assert!(!no_prefix.to_plain().starts_with("[SkinsRestorer]"));
+        assert!(!no_prefix.to_plain().starts_with("[PumpkinSkins]"));
 
         // Custom override via locales/custom/locale_de.json works and is not treated as unknown
         let report = repo

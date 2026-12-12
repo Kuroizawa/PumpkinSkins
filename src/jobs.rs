@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::boot::forward_logs;
 use crate::http::{self, Poll};
-use crate::state::{Core, state, with_core, with_jobs};
+use crate::state::{Core, state, with_core, with_jobs, with_marks};
 use crate::util::{now_ms, now_secs};
 
 /// Requests in flight at the same time (plan C2 default).
@@ -146,7 +146,8 @@ impl Jobs {
 }
 
 /// Add a job; the first step runs on the next tick.
-pub fn spawn(kind: Kind, machine: Machine) -> u64 {
+pub fn spawn(kind: Kind, mut machine: Machine) -> u64 {
+    mark_bedrock(&mut machine);
     let id = state().next_job_id.fetch_add(1, Ordering::Relaxed);
     let job = Job {
         id,
@@ -159,9 +160,25 @@ pub fn spawn(kind: Kind, machine: Machine) -> u64 {
     id
 }
 
+/// The Bedrock rule of the resolution chain for every caller (PARITY D15), like Java's check of
+/// `FloodgateUtil.isFloodgateBedrockPlayer(uuid)` inside `getSkinForPlayer`: an online player by
+/// what the login event saw, anybody else by the uuid hint.
+fn mark_bedrock(machine: &mut Machine) {
+    if let Machine::Login(m) = machine {
+        let uuid = m.uuid();
+        let known = with_marks(|mk| mk.bedrock.get(&uuid).copied());
+        let bedrock = known
+            .unwrap_or_else(|| skins_core::platform::looks_like_bedrock(uuid, m.player_name()));
+        if bedrock {
+            m.set_bedrock(true);
+        }
+    }
+}
+
 /// Add a job and run its first step at once (the stored-skin path of the login must not wait a
 /// tick, E2). The first step is cheap: storage reads and, at most, starting a request.
-pub fn spawn_now(server: &Server, kind: Kind, machine: Machine) {
+pub fn spawn_now(server: &Server, kind: Kind, mut machine: Machine) {
+    mark_bedrock(&mut machine);
     let id = state().next_job_id.fetch_add(1, Ordering::Relaxed);
     let started_ms = now_ms();
     let mut job = Job {

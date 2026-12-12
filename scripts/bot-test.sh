@@ -174,7 +174,7 @@ write_stub_hostmap() {
   mkdir -p "$dir"
   : > "$dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt"
   for h in api.minecraftservices.com api.mojang.com sessionserver.mojang.com eclipse.skinsrestorer.net \
-           account.ely.by skinsystem.ely.by api.mineskin.org axolotl.skinsrestorer.net bytebin.lucko.me \
+           account.ely.by skinsystem.ely.by api.mineskin.org axolotl.skinsrestorer.net \
            cool-skins.skinsrestorer.net api.github.com; do
     echo "$h=$STUB_PORT" >> "$dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt"
   done

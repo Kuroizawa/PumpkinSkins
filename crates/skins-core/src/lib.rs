@@ -26,6 +26,7 @@ pub mod gui;
 pub mod event;
 pub mod messages;
 pub mod model;
+pub mod platform;
 pub mod proxy;
 pub mod refresh;
 pub mod storage;

@@ -10,10 +10,9 @@ log_rewind
 # --- the verbatim start-up lines of spec05 §2.5
 expect_log "This plugin is running in PROXY mode!" 5s
 expect_log "You have to put the same config.yml on all servers and on the proxy." 5s
-expect_log "Proxy mode API is enabled (server.proxyMode.api), but database storage is not set up." 5s
 console op {bot}
 wait 1s
-# --- no /skin command on a backend in proxy mode; /sr status and /sr dump exist and say PROXY mode
+# --- no /skin command on a backend in proxy mode; /sr status exists and say PROXY mode
 cmd skin set Whoever
 expect_no_chat "Your skin changed." 2s
 console sr status
@@ -22,8 +21,8 @@ mark
 # --- skinUpdateV3 with an ack request: the skin is applied, the ack goes back to the proxy
 payload sr:messagechannel @proxy/v3_ack.hex
 expect_log "APPLY {bot}" 5s
-expect_log "The proxy is running a different version of SkinsRestorer (15.12.7) than this server (1.0.0)." 5s
-expect_payload sr:messagechannel 1.0.0 5s
+expect_log "The proxy is running a different version of SkinsRestorer (15.12.7) than this server (1.0.2)." 5s
+expect_payload sr:messagechannel 1.0.2 5s
 # --- without an ack nothing is sent back
 mark
 payload sr:messagechannel @proxy/v3_noack.hex

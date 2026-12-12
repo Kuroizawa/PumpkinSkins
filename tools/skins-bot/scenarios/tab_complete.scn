@@ -20,7 +20,7 @@ expect_suggestions "help skin set <skinName>"
 tab_complete sr re
 expect_suggestions reload
 tab_complete sr<sp>
-expect_suggestions reload status drop info dump purgeolddata applyskin createcustom
+expect_suggestions reload status drop info purgeolddata applyskin createcustom
 tab_complete skull<sp>
 expect_suggestions get random
 tab_complete skull get Notch<sp>

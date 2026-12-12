@@ -18,7 +18,7 @@ pub const MINESKIN_MAX_TRANSPORT_ATTEMPTS: u8 = 3;
 pub const MINESKIN_MAX_CONCURRENT: usize = 5;
 pub const MINESKIN_RETRY_DELAY_MS: i64 = 6_000;
 
-pub const MINESKIN_USER_AGENT: &str = "SkinsRestorer/MineSkinAPI";
+pub const MINESKIN_USER_AGENT: &str = "PumpkinSkins/MineSkinAPI";
 pub const MINESKIN_ENDPOINT: &str = "https://api.mineskin.org/v2/generate";
 pub const AXOLOTL_DECRYPT_ENDPOINT: &str =
     "https://axolotl.skinsrestorer.net/mineskin/decrypt-url";
@@ -612,7 +612,7 @@ impl MineSkinGenMachine {
                 ));
                 let guidance = match reason {
                     "Invalid API Key" => {
-                        "The API Key provided is not registered on MineSkin! Please empty \"api.mineskinAPIKey\" in plugins/SkinsRestorer/config.yml and run /sr reload"
+                        "The API Key provided is not registered on MineSkin! Please empty \"api.mineskinAPIKey\" in plugins/data/PumpkinSkins/config.yml and run /sr reload"
                     }
                     "Client not allowed" => {
                         "This server ip is not on the api key allowed IPs list!"
@@ -621,9 +621,9 @@ impl MineSkinGenMachine {
                         "This server Origin is not on the api key allowed Origins list!"
                     }
                     "Agent not allowed" => {
-                        "SkinsRestorer's agent \"SkinsRestorer/MineSkinAPI\" is not on the api key allowed agents list!"
+                        "PumpkinSkins' agent \"PumpkinSkins/MineSkinAPI\" is not on the api key allowed agents list!"
                     }
-                    _ => "Unknown error, please report this to SkinsRestorer's Discord!",
+                    _ => "Unknown error, please report this to the PumpkinSkins developers!",
                 };
                 self.diagnostics.push(guidance.to_string());
                 self.stage = MineSkinStage::Finished;

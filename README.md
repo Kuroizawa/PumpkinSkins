@@ -5,14 +5,14 @@ written in Rust and compiled to WebAssembly (`wasm32-wasip2`). It is a port of
 [SkinsRestorer](https://github.com/SkinsRestorer/SkinsRestorer): the same commands, permissions,
 messages, config keys, storage formats and lookup chains, on a platform with a smaller API.
 
-Version 1.0.1. Target: Pumpkin master (plugin API v0.1).
+Version 1.0.2. Target: Pumpkin master (plugin API v0.1).
 
 ## Install
 
 1. Build: `scripts/dev.sh build` (needs the `wasm32-wasip2` target); the plugin is
    `target/wasm32-wasip2/release/pumpkin_skins.wasm`.
 2. Copy it to the server's `plugins/` folder and grant it the permissions it asks for
-   (HTTP outbound, data folder read/write, `sys.info.os`).
+   (HTTP outbound, data folder read/write).
 3. Start the server. The data folder is `plugins/data/PumpkinSkins/` (`config.yml`, `locales/`,
    skin storage).
 
@@ -63,7 +63,6 @@ from the registry and checked by a unit test (`UPDATE_README=1 scripts/dev.sh te
 | `PumpkinSkins:admincommand.applyskin` | op | `skinsrestorer.admincommand.applyskin` |
 | `PumpkinSkins:admincommand.createcustom` | op | `skinsrestorer.admincommand.createcustom` |
 | `PumpkinSkins:admincommand.purgeolddata` | op | `skinsrestorer.admincommand.purgeolddata` |
-| `PumpkinSkins:admincommand.dump` | op | `skinsrestorer.admincommand.dump` |
 | `PumpkinSkins:bypasscooldown` | op | `skinsrestorer.bypasscooldown` |
 | `PumpkinSkins:bypassdisabled` | op | `skinsrestorer.bypassdisabled` |
 | `PumpkinSkins:ownskin` | op | `skinsrestorer.ownskin` |
@@ -71,11 +70,25 @@ from the registry and checked by a unit test (`UPDATE_README=1 scripts/dev.sh te
 
 ## Configuration
 
-`config.yml` has the same key paths, defaults, clamps and migrations as SkinsRestorer 15. Bukkit
-specific keys are parsed and kept; their Pumpkin meaning is listed in `docs/port/PARITY.md`.
-Pumpkin-only settings live in the `pumpkin:` section (`selfRefresh`, `transferHost`,
-`transferPort`, `limboWorld`). Messages: the 60 SkinsRestorer locale files are embedded; overrides go
-to `locales/custom/`.
+`config.yml` holds only the options that work on Pumpkin, each with a comment that describes what
+it does here. They keep SkinsRestorer 15's key names, nesting, defaults and clamps, so a
+SkinsRestorer guide that names an option still applies. Pumpkin-only settings live in the
+`pumpkin:` section (`selfRefresh`, `transferHost`, `transferPort`, `limboWorld`). `/sr reload`
+re-reads the file; the `disable*Command` options, `server.proxyMode.detection` and
+`pumpkin.limboWorld` need a restart.
+
+Not available on Pumpkin, and therefore not in the file: the `database` section (storage is always
+FILE), `proxy.notAllowedCommandServers` (a setting of the proxy plugin), `server.proxyMode.api`,
+`commands.forceDefaultPermissions`, `server.resourcePackFix`, `advanced.enablePaperJoinListener` and
+`advanced.teleportRefresh`. A `config.yml` copied from SkinsRestorer, or written by PumpkinSkins
+1.0.x, still loads with all its values: the plugin logs one line naming the settings it cannot use
+(and one error if the file asked for MySQL/PostgreSQL), rewrites the file once in the current form
+and keeps the old one as `config.yml.backup-<time>`. A file is only rewritten when something in it
+needs it (missing or invalid keys, an old layout, removed settings), never on every start; every
+rewrite of an existing file is preceded by such a backup. Unknown keys are reported and ignored.
+Details and the full option-by-option audit: `docs/port/config-audit.md`.
+
+Messages: the 60 SkinsRestorer locale files are embedded; overrides go to `locales/custom/`.
 
 ## Migrating a SkinsRestorer data folder
 
@@ -99,17 +112,17 @@ The plugin talks to these hosts, and to no others:
 | `/skin url`, `/skull url`, custom skins from an image | `api.mineskin.org`, `axolotl.skinsrestorer.net` | the image URL the player gave |
 | Recommended skins in `/skins` | `cool-skins.skinsrestorer.net` | nothing (a list is downloaded) |
 | Update check at start and every 1-4 hours | `api.github.com` (this repository's latest release) | nothing |
-| **Only when an admin runs `/sr dump`** | `bytebin.lucko.me` | a support report: plugin version and build, storage type, proxy mode, the plugin config with secrets redacted, the Pumpkin version, and the operating system's name, version and architecture. It is uploaded as a paste that anyone with the link can read. |
 
 The `eclipse`, `axolotl` and `cool-skins` hosts are services run by the SkinsRestorer project, the
-same ones SkinsRestorer itself uses. Requests carry the user agent `PumpkinSkins/<version> (PUMPKIN)`.
+same ones SkinsRestorer itself uses. Requests carry the user agent `PumpkinSkins/<version> (PUMPKIN)` (`PumpkinSkins/MineSkinAPI` for MineSkin).
 `advanced.noConnections: true` stops every connection; an empty file `noautoupdate.txt` in the data
 folder stops only the update check.
 
 ## Limitations
 
 - Seeing your own new skin needs a reconnect on plugin API v0.1: by default (`pumpkin.selfRefresh: TRANSFER`) the plugin transfers the player to the address they connected with (port `pumpkin.transferPort`, default 25565; needs `accepts_transfers = true`); `NOTICE` only asks them to rejoin.
-- Bedrock players: only an explicitly stored skin is applied, no lookups (Floodgate rule).
+- Bedrock players (Pumpkin's own Bedrock support): Java players see the skin this plugin sets for them (a stored skin, else a default skin when `storage.defaultSkins` is on; their name is never looked up at Mojang). Bedrock players never see skins set by any plugin, neither on themselves nor on others: Pumpkin converts a player's skin for Bedrock once, when they join. A skin changed after a Bedrock player joined reaches Java players with their next rejoin or world change (no transfer or refresh trip for Bedrock players). The `/skins` menu is not available on Bedrock; `/skin` commands work. Derived from the Pumpkin source, not yet tried with a Bedrock client.
+- Behind a proxy that forwards player data (Pumpkin's Velocity/BungeeCord support), players whose login carries a Mojang skin count as online players, as in SkinsRestorer on Paper.
 - Proxy backend mode (a Pumpkin server behind a proxy that runs SkinsRestorer, `sr:messagechannel`) is implemented, but `server.proxyMode.detection: AUTO` cannot ask the host whether it is behind a proxy: set `ENABLED` there.
 - The update check looks at the releases of this repository (banner in the log, `OUTDATED` message for admins); there is no auto-updater. No bStats, no MySQL/PostgreSQL.
 - The void limbo world used for refreshing leaves a few hundred KB of region files once visited.

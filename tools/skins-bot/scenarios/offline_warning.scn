@@ -2,5 +2,5 @@
 # config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 wait 2s
-expect_chat "Some third-party launchers override SkinsRestorer skins" 10s
+expect_chat "Some third-party launchers override PumpkinSkins skins" 10s
 expect_no_log "ERROR"

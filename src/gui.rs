@@ -13,6 +13,7 @@
 //!   report).
 //! - `open_gui` while a window is open closes the old one first and fires `InventoryCloseEvent`
 //!   synchronously inside the call, so page changes need no explicit close.
+//! - Bedrock players do not get the menu (`refuse_bedrock`, PARITY D15).
 
 use std::collections::HashSet;
 
@@ -101,6 +102,9 @@ pub fn open_page(server: &Server, uuid: Uuid, page: i32, page_type: PageType) {
         debug!("GUI page of {uuid} dropped: the player left");
         return;
     };
+    if refuse_bedrock(&player) {
+        return;
+    }
     let Some(inv) = build_page(&player, uuid, page, page_type) else {
         warn!("The skins GUI could not be built: PumpkinSkins is not initialised");
         return;
@@ -122,6 +126,9 @@ pub fn open_proxy_inventory(server: &Server, uuid: Uuid, inv: SRInventory) {
         debug!("proxy GUI of {uuid} dropped: the player left");
         return;
     };
+    if refuse_bedrock(&player) {
+        return;
+    }
     let gui = render(&inv);
     player.open_gui(gui);
     with_marks(|m| {
@@ -129,6 +136,30 @@ pub fn open_proxy_inventory(server: &Server, uuid: Uuid, inv: SRInventory) {
         *n = *n % 100 + 1;
         m.guis.insert(uuid, Open { inv, proxy: true });
     });
+}
+
+/// The chest menu is not opened for a Bedrock player (PARITY D15): Pumpkin applies Bedrock
+/// inventory actions in `handle_item_stack_request` (`pumpkin-core/src/net/bedrock/play/
+/// item_stack_request.rs`), which neither fires `InventoryClickEvent` nor honours the window's
+/// `allow_grab_items` / `allow_put_items` (those are checked only on the Java click path,
+/// `pumpkin-inventory/src/screen_handler.rs:866`). The menu would not react to clicks and its
+/// heads could be taken out. `true` = refused (the player is told).
+fn refuse_bedrock(player: &Player) -> bool {
+    if player.as_bedrock().is_none() {
+        return false;
+    }
+    debug!("skins GUI not opened for the Bedrock player {}", player.get_name());
+    // No locale key exists for this yet: the generic error line carries the reason, like the
+    // text of a `SkinsError` (listed in the report of this change).
+    msg::send(
+        &Target::Player(player),
+        skins_core::messages::Message::ErrorGeneric,
+        &[skins_core::messages::Placeholder::unparsed(
+            "message",
+            "The skins menu is not available on Bedrock Edition. Use /skin set <skin> instead.",
+        )],
+    );
+    true
 }
 
 /// `GUIStorage.getGUIPage` + `SharedGUI.createGUIPage` with the permission answers of `player`.
@@ -274,7 +305,8 @@ fn close_gui(player: &Player, uuid: Uuid) {
             sync_id: i32::try_from(sync_id).unwrap_or(1),
         }));
     }
-    // A Bedrock player (no Java connection) keeps the window open (listed deviation).
+    // Without a Java connection there is nothing to send; Bedrock players never get this menu
+    // (`refuse_bedrock`).
 }
 
 // ---------------------------------------------------------------------------------------------
