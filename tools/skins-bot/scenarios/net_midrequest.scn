@@ -39,7 +39,7 @@ cmd skin set Un1
 wait 1s
 mark
 console plugin unload PumpkinSkins
-expect_log "PumpkinSkins 1.0.2 unloaded" 10s
+expect_log "PumpkinSkins 1.1.0 unloaded" 10s
 wait 3s
 console tellraw @a "STILL_ALIVE"
 expect_chat "STILL_ALIVE" 5s

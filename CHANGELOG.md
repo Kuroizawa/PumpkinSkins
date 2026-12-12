@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.0
+
+Moves the plugin to Pumpkin's plugin API v0.2 (Pumpkin `0.3.0+26.4-26.70`, Minecraft 26.4). API v0.1 is gone
+upstream: Pumpkin 0.3.0 refuses 1.0.x ("unsupported version of the API: 0.1.0"). Commands, permissions, config
+keys, storage files and the IPC API are unchanged; a 1.0.x config and data folder load as they are.
+
+- Built for `wasm32-wasip3` with Rust 1.100.1 (pinned in `rust-toolchain.toml`). Network requests run on
+  `wasi:http` 0.3 in the background, outside the server's plugin lock; a truncated response body still counts as
+  a failed request and is retried.
+- **The skins menu closes on the server** when a click closes it (`player.close-inventory`). Before, only the
+  client was told, and the player's first clicks in their own inventory afterwards could be lost.
+- **Heads in chat** (`advanced.playerHeadChatObjects`, off by default) now work: `<skin_head>` shows the skin's
+  head to clients from Minecraft 26.1. In 1.0.x the option had no visible effect.
+- **`pumpkin.transferPort` defaults to 0**, the port the server listens on (1.0.x needed it set by hand and
+  defaulted to 25565). An explicit port is still used as an override (port forwarding, a proxy); a 1.0.x file
+  keeps its `25565`, and the plugin says once per run when that is not the server's own port.
+- **New `pumpkin.selfRefresh: RESPAWN`** (experimental): the player sees their own new skin without a reconnect,
+  because their own tab entry is replaced during the world round trip. Verified on the wire with the test bot;
+  not yet with a real client, so `TRANSFER` stays the default. Clients not on 26.4 get `NOTICE`.
+- After a skin refresh the XP bar is sent again through the server (`set-experience-points`) instead of a
+  hand-built packet, and favourite heads glow through the typed item API instead of raw component bytes.
+
 ## 1.0.2
 
 The port copied SkinsRestorer too literally in places. This release replaces what only made sense on Java servers.

@@ -10,7 +10,8 @@ player-info add/remove decoding, the Transfer packet and the steps `expect_skin`
 
 Each scenario gets a fresh throwaway server in `target/bot-server/` (offline mode, port `BOT_PORT`).
 `# config: api.fetchRecommendedSkins=false` header lines become nested YAML in the plugin's
-`config.yml`; `pumpkin.transferPort` is always the bot port. `pumpkin.selfRefresh` defaults to `TRANSFER`: scenarios
+`config.yml`; `pumpkin.transferPort` keeps its default 0 (the server's own port, since 1.1.0) unless a scenario sets
+it. `pumpkin.selfRefresh` defaults to `TRANSFER`: scenarios
 that do not want the reconnect set `# config: pumpkin.selfRefresh=NOTICE`. A `<name>.bot2` file is played by a
 second bot `SkinsBot2` at the same time; both sync through chat (`console tellraw @a "TOKEN"` /
 `expect_chat TOKEN`). Skins are injected offline with `skinsdebug setraw <player> <value> [signature]`.
@@ -35,7 +36,8 @@ recommendations fixture `gui_recs_30.json`), `gui_recommendations`, `gui_favouri
 `gui_disabled`. Custom skins are seeded with `skinsdebug setraw` (which itself creates the custom skin
 `raw_<name>`, so it shows up in the GUI) + `sr createcustom` + `sr setcustomname`; the recommendations
 feed is kept offline with `api.fetchRecommendedSkins=false` or `advanced.noConnections=true`.
-Known issue measured, not in the suite: `docs/port/findings/gui_stale_close.scn.txt`.
+The stale-close issue measured on API v0.1 (`docs/port/findings/gui_stale_close.scn.txt`) is fixed in 1.1.0 and
+in the suite as `gui_close_server`.
 
 ## Plugin-to-plugin scenarios (plan 06)
 
@@ -65,6 +67,17 @@ Scenarios: `cmd_url_stub` (`/skin search|edit|upload|url|set <url>`, `/skull url
 `cmd_random`, `cmd_random_none`, `tab_complete` (`/skin`, `/sr`, `/skull`), `self_transfer` (default config),
 `self_notice`, `self_transfer_nohost`, `net_failures`, `net_midrequest`, `load_50_logins`, `reload_restart`
 (+ `.phase2`), `proxy_mode`, `proxy_marker_file`, `proxy_off`, `update_check`, `update_check_off`.
+
+## Plan 07 (API v0.2, 1.1.0)
+
+New steps: `expect_self_refresh <substring> [timeout]` (after the last `mark`: a player-info REMOVE of the bot itself,
+then an ADD of the bot whose `textures` value contains the substring, then a Respawn, in this order) and
+`expect_xp <level> [timeout]` (a Set Experience packet with that level after the last `mark`). `{port}` in a step is
+the server port. A player head in a chat message (vanilla's `player` object) is shown as
+` [head:<textures value> signed=<bool>]` after the message text, so `expect_chat` can match it.
+
+Scenarios: `self_respawn` (+bot2, `pumpkin.selfRefresh: RESPAWN`), `xp_after_trip`, `gui_close_server`,
+`self_transfer_ownport` (`transferPort: 0`), `chat_head`, `chat_head_off`.
 
 ### The local stub and the test-only host map (never talks to a real service)
 

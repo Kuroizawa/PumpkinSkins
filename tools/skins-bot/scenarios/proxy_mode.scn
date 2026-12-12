@@ -21,8 +21,8 @@ mark
 # --- skinUpdateV3 with an ack request: the skin is applied, the ack goes back to the proxy
 payload sr:messagechannel @proxy/v3_ack.hex
 expect_log "APPLY {bot}" 5s
-expect_log "The proxy is running a different version of SkinsRestorer (15.12.7) than this server (1.0.2)." 5s
-expect_payload sr:messagechannel 1.0.2 5s
+expect_log "The proxy is running a different version of SkinsRestorer (15.12.7) than this server (1.1.0)." 5s
+expect_payload sr:messagechannel 1.1.0 5s
 # --- without an ack nothing is sent back
 mark
 payload sr:messagechannel @proxy/v3_noack.hex

@@ -1,6 +1,6 @@
 [package]
 name = "skins-core"
-version = "1.0.2"
+version = "1.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Pure, server-independent logic of PumpkinSkins (model, validation, config, messages). No Pumpkin dependency; unit-tested natively."

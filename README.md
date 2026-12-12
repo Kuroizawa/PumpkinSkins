@@ -1,16 +1,19 @@
 # PumpkinSkins
 
 PumpkinSkins is a skin management plugin for [Pumpkin MC](https://github.com/Pumpkin-MC/Pumpkin),
-written in Rust and compiled to WebAssembly (`wasm32-wasip2`). It is a port of
+written in Rust and compiled to WebAssembly (`wasm32-wasip3`). It is a port of
 [SkinsRestorer](https://github.com/SkinsRestorer/SkinsRestorer): the same commands, permissions,
 messages, config keys, storage formats and lookup chains, on a platform with a smaller API.
 
-Version 1.0.2. Target: Pumpkin master (plugin API v0.1).
+Version 1.1.0. Requires Pumpkin 0.3.0 or later (plugin API v0.2; built and tested against
+`0.3.0+26.4-26.70`) and Minecraft 26.4 clients. PumpkinSkins 1.0.x was built for plugin API v0.1,
+which Pumpkin 0.3.0 refuses ("unsupported version of the API: 0.1.0"); replace the `.wasm` with
+1.1.0, which reads the same config and data folder.
 
 ## Install
 
-1. Build: `scripts/dev.sh build` (needs the `wasm32-wasip2` target); the plugin is
-   `target/wasm32-wasip2/release/pumpkin_skins.wasm`.
+1. Build: `scripts/dev.sh build` (Rust 1.100.1 and the `wasm32-wasip3` target, both pinned in
+   `rust-toolchain.toml`); the plugin is `target/wasm32-wasip3/release/pumpkin_skins.wasm`.
 2. Copy it to the server's `plugins/` folder and grant it the permissions it asks for
    (HTTP outbound, data folder read/write).
 3. Start the server. The data folder is `plugins/data/PumpkinSkins/` (`config.yml`, `locales/`,
@@ -120,7 +123,8 @@ folder stops only the update check.
 
 ## Limitations
 
-- Seeing your own new skin needs a reconnect on plugin API v0.1: by default (`pumpkin.selfRefresh: TRANSFER`) the plugin transfers the player to the address they connected with (port `pumpkin.transferPort`, default 25565; needs `accepts_transfers = true`); `NOTICE` only asks them to rejoin.
+- Seeing your own new skin: by default (`pumpkin.selfRefresh: TRANSFER`) the plugin transfers the player to the address they connected with (port `pumpkin.transferPort`, default 0 = the port the server listens on; needs `accepts_transfers = true`); `NOTICE` only asks them to rejoin. `RESPAWN` (experimental) shows it without a reconnect by replacing the player's own tab entry during the world round trip; it is checked on the wire by the test bot, not yet with a real client, and players on another client version than 26.4 get `NOTICE`. A `transferPort` from a 1.0.x file (25565) is kept; set it to 0 if your server listens elsewhere.
+- Heads in chat (`advanced.playerHeadChatObjects`, off by default as in SkinsRestorer) need Minecraft 26.1 or newer on the client; older clients, admitted by a version plugin, see the word `player_sprite`.
 - Bedrock players (Pumpkin's own Bedrock support): Java players see the skin this plugin sets for them (a stored skin, else a default skin when `storage.defaultSkins` is on; their name is never looked up at Mojang). Bedrock players never see skins set by any plugin, neither on themselves nor on others: Pumpkin converts a player's skin for Bedrock once, when they join. A skin changed after a Bedrock player joined reaches Java players with their next rejoin or world change (no transfer or refresh trip for Bedrock players). The `/skins` menu is not available on Bedrock; `/skin` commands work. Derived from the Pumpkin source, not yet tried with a Bedrock client.
 - Behind a proxy that forwards player data (Pumpkin's Velocity/BungeeCord support), players whose login carries a Mojang skin count as online players, as in SkinsRestorer on Paper.
 - Proxy backend mode (a Pumpkin server behind a proxy that runs SkinsRestorer, `sr:messagechannel`) is implemented, but `server.proxyMode.detection: AUTO` cannot ask the host whether it is behind a proxy: set `ENABLED` there.
