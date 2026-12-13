@@ -402,7 +402,7 @@ pub struct PumpkinConfig {
 impl Default for PumpkinConfig {
     fn default() -> Self {
         Self {
-            self_refresh: SelfRefresh::Transfer,
+            self_refresh: SelfRefresh::Respawn,
             transfer_host: String::new(),
             transfer_port: 0,
             limbo_world: "pumpkinskins_limbo".to_string(),
@@ -1412,18 +1412,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn self_refresh_defaults_to_transfer_and_keeps_a_user_value() {
-        assert_eq!(Config::default().pumpkin.self_refresh, SelfRefresh::Transfer);
+    fn self_refresh_defaults_to_respawn_and_keeps_a_user_value() {
+        assert_eq!(Config::default().pumpkin.self_refresh, SelfRefresh::Respawn);
         let rendered = Config::default().render();
-        assert!(rendered.contains("selfRefresh: TRANSFER"));
-        // An existing file keeps its value (NOTICE) when it is parsed and migrated.
-        let notice = rendered.replace("selfRefresh: TRANSFER", "selfRefresh: NOTICE");
+        assert!(rendered.contains("selfRefresh: RESPAWN"));
+        // An existing file keeps its value when it is parsed and migrated.
+        let notice = rendered.replace("selfRefresh: RESPAWN", "selfRefresh: NOTICE");
         let (c, _) = Config::parse(&notice).expect("parse");
         assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Notice);
-        let respawn = rendered.replace("selfRefresh: TRANSFER", "selfRefresh: respawn");
-        let (c, _) = Config::parse(&respawn).expect("parse");
-        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Respawn);
-        assert!(c.render().contains("selfRefresh: RESPAWN"));
+        let transfer = rendered.replace("selfRefresh: RESPAWN", "selfRefresh: transfer");
+        let (c, _) = Config::parse(&transfer).expect("parse");
+        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Transfer);
+        assert!(c.render().contains("selfRefresh: TRANSFER"));
         // A file without the key gets the default and the other user values survive.
         let without: String = rendered
             .lines()
@@ -1432,7 +1432,7 @@ mod tests {
             .collect::<String>()
             .replace("transferPort: 0", "transferPort: 25600");
         let (c, _) = Config::parse(&without).expect("parse");
-        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Transfer);
+        assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Respawn);
         assert_eq!(c.pumpkin.transfer_port, 25600);
     }
 
@@ -1600,7 +1600,7 @@ storage:
         let y = Config::default()
             .render()
             .replace("detection: AUTO", "detection: disabled")
-            .replace("selfRefresh: TRANSFER", "selfRefresh: notice");
+            .replace("selfRefresh: RESPAWN", "selfRefresh: notice");
         let (c, r) = Config::parse(&y).expect("parse");
         assert_eq!(c.server.proxy_mode.detection, ProxyMode::Disabled);
         assert_eq!(c.pumpkin.self_refresh, SelfRefresh::Notice);

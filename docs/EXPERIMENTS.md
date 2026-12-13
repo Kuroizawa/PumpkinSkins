@@ -17,7 +17,8 @@ Selftest: `SELFTEST DONE ok=12 fail=0 skip=0`. Tick cost of the plugin: max 5 us
 
 ## Default for `pumpkin.selfRefresh`
 
-**`TRANSFER`** (owner decision). It works end to end and hides the leave/join messages. Preconditions:
+**`RESPAWN`** since 1.1.1 (confirmed with a real 26.4 client: the own skin is drawn after the round trip and the
+player's chat is not marked as not secure). Up to 1.1.0 it was **`TRANSFER`** (owner decision). `TRANSFER` works end to end and hides the leave/join messages. Preconditions:
 `accepts_transfers = true` (the Pumpkin default), a reachable host and port. The host is the address
 the client connected with, or `pumpkin.transferHost`; the port is `pumpkin.transferPort` (the server
 does not tell plugins the handshake port). Without a usable host a player gets the `NOTICE` refresh

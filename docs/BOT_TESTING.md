@@ -11,8 +11,8 @@ player-info add/remove decoding, the Transfer packet and the steps `expect_skin`
 Each scenario gets a fresh throwaway server in `target/bot-server/` (offline mode, port `BOT_PORT`).
 `# config: api.fetchRecommendedSkins=false` header lines become nested YAML in the plugin's
 `config.yml`; `pumpkin.transferPort` keeps its default 0 (the server's own port, since 1.1.0) unless a scenario sets
-it. `pumpkin.selfRefresh` defaults to `TRANSFER`: scenarios
-that do not want the reconnect set `# config: pumpkin.selfRefresh=NOTICE`. A `<name>.bot2` file is played by a
+it. `pumpkin.selfRefresh` defaults to `RESPAWN` (since 1.1.1; the transfer scenarios set `TRANSFER`): scenarios
+that do not want the own refresh set `# config: pumpkin.selfRefresh=NOTICE`. A `<name>.bot2` file is played by a
 second bot `SkinsBot2` at the same time; both sync through chat (`console tellraw @a "TOKEN"` /
 `expect_chat TOKEN`). Skins are injected offline with `skinsdebug setraw <player> <value> [signature]`.
 Every scenario runs against the local stub (below); none contacts a real service.

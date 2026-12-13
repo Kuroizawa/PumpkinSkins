@@ -1,6 +1,7 @@
-# Default config (pumpkin.selfRefresh is TRANSFER): a skin change reconnects the player
+# pumpkin.selfRefresh=TRANSFER (the default up to 1.1.0): a skin change reconnects the player
 # automatically; after the reconnect the stored skin is applied before the join and the player is
 # not transferred a second time. Host = the address the bot connected with (handshake address).
+# config: pumpkin.selfRefresh=TRANSFER
 # config: api.fetchRecommendedSkins=false
 wait 3s
 mark

@@ -21,10 +21,10 @@ Real-client checklist (the bot sees packets, not pixels): see the list at the en
 - [ ] The update check banner and the `OUTDATED` admin message against the real GitHub release endpoint.
 - [ ] (1.1.0) A click in `/skins` that closes the menu: the own inventory can be used at once (the bot proves the
   server side, `gui_close_server`).
-- [ ] (1.1.0) `pumpkin.selfRefresh: RESPAWN`: after `/skin set` the player sees the new skin on themself without
+- [x] (1.1.0, confirmed with a 26.4 client on 2026-12-13: skin shown, chat not marked) `pumpkin.selfRefresh: RESPAWN`: after `/skin set` the player sees the new skin on themself without
   a reconnect (F5 and first-person arm), stays where they stood, the tab list still shows them once, and their own
-  chat messages are not marked as not secure (the bot proves packet order and content, `self_respawn`). Until this
-  is confirmed, `TRANSFER` stays the default.
+  chat messages are not marked as not secure (the bot proves packet order and content, `self_respawn`). It is the
+  default since 1.1.1.
 - [ ] (1.1.0) The XP bar is right after a skin refresh (round trip), `xp_after_trip` proves the packet.
 - [ ] (1.1.0) `advanced.playerHeadChatObjects: true`: "Your skin changed." shows the skin's head (`chat_head`
   proves the component on the wire).

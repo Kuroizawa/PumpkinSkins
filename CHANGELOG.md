@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+### Changed
+- **`pumpkin.selfRefresh` defaults to `RESPAWN`**: a player sees their own new skin without a reconnect (a brief
+  world-loading screen instead). Confirmed with a Minecraft 26.4 client: the skin is drawn and the player's chat
+  messages are not marked as not secure. An existing `config.yml` keeps the value it holds (`TRANSFER` from
+  1.1.0 and earlier); set `RESPAWN` there to get the new behaviour. Clients not on 26.4 get `NOTICE`.
+
 ## 1.1.0
 
 Moves the plugin to Pumpkin's plugin API v0.2 (Pumpkin `0.3.0+26.4-26.70`, Minecraft 26.4). API v0.1 is gone

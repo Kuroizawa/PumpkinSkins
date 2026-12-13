@@ -2,6 +2,7 @@
 # pumpkin.transferHost is empty): the player gets the NOTICE refresh and the log carries ONE warning
 # that names the config keys, however many applies follow.
 # address: not a host
+# config: pumpkin.selfRefresh=TRANSFER
 # config: api.fetchRecommendedSkins=false
 wait 3s
 mark

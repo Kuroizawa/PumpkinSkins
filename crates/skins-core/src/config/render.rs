@@ -278,11 +278,11 @@ impl Config {
         push_comments(o, 0, &["Options of PumpkinSkins itself (SkinsRestorer has no such section)."]);
         o.push_str("pumpkin:\n");
         push_comments(o, 4, &[
-            "A player sees their own new skin only after reconnecting.",
-            "TRANSFER reconnects them automatically (needs accepts_transfers = true in pumpkin.toml);",
-            "NOTICE only tells them to rejoin. Without a usable host TRANSFER falls back to NOTICE.",
-            "RESPAWN (experimental) replaces their own tab entry during the world round trip, so",
+            "How a player gets to see their own new skin.",
+            "RESPAWN (default) replaces their own tab entry during the short world round trip, so",
             "they see the new skin without reconnecting; a client not on Minecraft 26.4 gets NOTICE.",
+            "TRANSFER reconnects them automatically (needs accepts_transfers = true in pumpkin.toml);",
+            "without a usable host it falls back to NOTICE. NOTICE only tells them to rejoin.",
         ]);
         push_str_kv(o, 4, "selfRefresh", self.pumpkin.self_refresh.as_str());
         push_comments(o, 4, &[
