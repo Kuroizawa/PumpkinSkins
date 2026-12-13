@@ -114,7 +114,7 @@ The plugin talks to these hosts, and to no others:
 | Skin lookups (join, `/skin`, `/skull`) | `api.minecraftservices.com`, `api.mojang.com`, `sessionserver.mojang.com`, `account.ely.by`, `skinsystem.ely.by`, `eclipse.skinsrestorer.net` | the player name or UUID that is looked up |
 | `/skin url`, `/skull url`, custom skins from an image | `api.mineskin.org`, `axolotl.skinsrestorer.net` | the image URL the player gave |
 | Recommended skins in `/skins` | `cool-skins.skinsrestorer.net` | nothing (a list is downloaded) |
-| Update check at start and every 1-4 hours | `api.github.com` (this repository's latest release) | nothing |
+| Update check at start and every 1-4 hours | `market.pumpkinmc.org` (the Pumpkin Marketplace) | the plugin name, its version and the plugin API version it was built for (`plugin_name`, `current_version`, `api_version`) |
 
 The `eclipse`, `axolotl` and `cool-skins` hosts are services run by the SkinsRestorer project, the
 same ones SkinsRestorer itself uses. Requests carry the user agent `PumpkinSkins/<version> (PUMPKIN)` (`PumpkinSkins/MineSkinAPI` for MineSkin).
@@ -128,7 +128,7 @@ folder stops only the update check.
 - Bedrock players (Pumpkin's own Bedrock support): Java players see the skin this plugin sets for them (a stored skin, else a default skin when `storage.defaultSkins` is on; their name is never looked up at Mojang). Bedrock players never see skins set by any plugin, neither on themselves nor on others: Pumpkin converts a player's skin for Bedrock once, when they join. A skin changed after a Bedrock player joined reaches Java players with their next rejoin or world change (no transfer or refresh trip for Bedrock players). The `/skins` menu is not available on Bedrock; `/skin` commands work. Derived from the Pumpkin source, not yet tried with a Bedrock client.
 - Behind a proxy that forwards player data (Pumpkin's Velocity/BungeeCord support), players whose login carries a Mojang skin count as online players, as in SkinsRestorer on Paper.
 - Proxy backend mode (a Pumpkin server behind a proxy that runs SkinsRestorer, `sr:messagechannel`) is implemented, but `server.proxyMode.detection: AUTO` cannot ask the host whether it is behind a proxy: set `ENABLED` there.
-- The update check looks at the releases of this repository (banner in the log, `OUTDATED` message for admins); there is no auto-updater. No bStats, no MySQL/PostgreSQL.
+- The update check asks the [Pumpkin Marketplace](https://market.pumpkinmc.org/plugin/KGHzFTWD) whether a newer version is published (banner in the log, `OUTDATED` message for admins); a version that is not newer than the running one is never announced; there is no auto-updater. No bStats, no MySQL/PostgreSQL.
 - The void limbo world used for refreshing leaves a few hundred KB of region files once visited.
 
 All deviations with proof: `docs/port/PARITY.md`. Manual checks that need a real client:

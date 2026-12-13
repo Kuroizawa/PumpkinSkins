@@ -1,0 +1,19 @@
+# Update check, a marketplace that lags behind: it says update_available=true but names a version
+# older than the running one (a locally built newer plugin). Our own comparison wins for "true": no
+# banner, no OUTDATED message, no warning.
+# stub: on
+# stub-mode: market.pumpkinmc.org=lagging
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+log_rewind
+expect_stub "GET /market.pumpkinmc.org/api/v1/rest/check-update?plugin_name=PumpkinSkins" 5s
+expect_log "This is the latest version!" 5s
+expect_no_log "A new version" 1s
+expect_no_log "Failed to get update info" 1s
+console op {bot}
+wait 1s
+reconnect 1s
+expect_no_chat "outdated version of PumpkinSkins" 3s
+expect_no_log "ERROR"

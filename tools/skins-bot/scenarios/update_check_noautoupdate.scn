@@ -1,0 +1,14 @@
+# noautoupdate.txt in the data folder stops the update check: nothing is asked of the marketplace,
+# the plugin says so once and does not flag itself outdated.
+# stub: on
+# file: noautoupdate.txt=update_check_noautoupdate.flag
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+log_rewind
+expect_log "The update check is switched off by noautoupdate.txt" 5s
+expect_no_stub "check-update" 2s
+expect_no_log "A new version" 1s
+expect_no_log "Failed to get update info" 1s
+expect_no_log "ERROR"

@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use pumpkin_plugin_api::Server;
 use skins_core::connections::Rng;
 use skins_core::update::{
-    INFO_AUTO_UPDATER_DISABLED, UpdateCause, WARN_RELEASE_FAILED, build_update_request, is_version_newer, parse_release,
-    up_to_date_banner, update_available_banner,
+    INFO_AUTO_UPDATER_DISABLED, UpdateCause, UpdateOutcome, WARN_RELEASE_FAILED, build_update_request, decide, up_to_date_banner,
+    update_available_banner,
 };
 use tracing::{debug, info, warn};
 
@@ -86,7 +86,7 @@ fn run_check(_server: &Server, cause: UpdateCause) {
         print(&up_to_date_banner(UpdateCause::NetworkDisabled, VERSION, COMMIT, is_proxy_mode(), updater_disabled()));
         return;
     }
-    match build_update_request(false, &ua) {
+    match build_update_request(false, &ua, VERSION) {
         Ok(req) => {
             crate::jobs::spawn(Kind::UpdateCheck { cause }, Machine::Raw(Some(req)));
         }
@@ -94,34 +94,24 @@ fn run_check(_server: &Server, cause: UpdateCause) {
     }
 }
 
-/// The request finished (`UpdateCheckerGitHub.checkUpdate`).
+/// The request finished (`UpdateCheckerGitHub.checkUpdate`; the Pumpkin Marketplace since 1.1.2).
 pub fn on_result(cause: UpdateCause, out: Output) {
     let Output::Raw(result) = out else { return };
-    let tag = match result {
-        Ok(resp) => parse_release(&resp),
-        Err(e) => Err(e),
-    };
-    let tag = match tag {
-        Ok(tag) => tag,
-        Err(e) => {
-            warn!("{WARN_RELEASE_FAILED}");
-            debug!("Update check failed: {e}");
-            return;
-        }
-    };
-    match is_version_newer(VERSION, &tag) {
-        Ok(true) => {
+    match decide(VERSION, &result) {
+        Ok(UpdateOutcome::Available(latest)) => {
             OUTDATED.store(true, Ordering::Relaxed);
             let first = !BANNER_PRINTED.swap(true, Ordering::Relaxed);
-            print(&update_available_banner(first, &tag, VERSION, COMMIT, is_proxy_mode()));
+            print(&update_available_banner(first, &latest, VERSION, COMMIT, is_proxy_mode()));
         }
-        Ok(false) => {
+        Ok(UpdateOutcome::UpToDate) => {
             if cause != UpdateCause::Scheduled {
                 print(&up_to_date_banner(cause, VERSION, COMMIT, is_proxy_mode(), updater_disabled()));
             }
         }
-        // Java lets the NumberFormatException escape; the port logs it.
-        Err(e) => debug!("Update check: cannot compare versions: {e}"),
+        Err(e) => {
+            warn!("{WARN_RELEASE_FAILED}");
+            debug!("Update check failed: {e}");
+        }
     }
 }
 

@@ -6,4 +6,5 @@ wait 3s
 log_rewind
 expect_log "Network connections are disabled in the PumpkinSkins config (advanced.noConnections), we will not check for updates." 5s
 expect_no_log "A new version"
-expect_no_log "Failed to get release info"
+expect_no_log "Failed to get update info"
+expect_no_stub "check-update" 1s

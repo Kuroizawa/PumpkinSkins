@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.2
+
+### Changed
+- **The update check asks the Pumpkin Marketplace instead of GitHub.** At start and every 1-4 hours the plugin sends
+  `GET https://market.pumpkinmc.org/api/v1/rest/check-update` with `plugin_name`, `current_version` and
+  `api_version` (the plugin API this build targets, `0.2.0`), so a server is only told about versions it can load.
+  Nothing is requested from `api.github.com` any more; the plugin's host list is now `market.pumpkinmc.org` for the
+  update check. The marketplace's `update_available` decides; an update is only announced when the version it names is
+  newer than the running one, so a listing that lags behind a locally built version does not nag. An unknown plugin
+  (404), a rejected request (400), another status, an empty or malformed answer, missing fields or an answer over
+  2 MiB log the warning `Failed to get update info from market.pumpkinmc.org` (details at debug level) and the check
+  runs again at its next time.
+- The log banner and the `OUTDATED` message for admins (all 60 locale files) point to the plugin's page on the
+  Pumpkin Marketplace (https://market.pumpkinmc.org/plugin/KGHzFTWD) instead of GitHub releases. The issue tracker
+  stays on GitHub. `noautoupdate.txt` and `advanced.noConnections` stop the check as before.
+- The selftest `update_check_release` (a request to the real release endpoint) is replaced by `update_check_decision`,
+  which runs the request and the decision on canned answers: no test contacts the real marketplace.
+- Test tooling: the stub serves `market.pumpkinmc.org` (modes `current`, `lagging`, `unknownplugin`, `badrequest`,
+  `nofields`), scenarios can set a stub mode before the server boots (`# stub-mode: host=mode`), and four new
+  scenarios cover no update, a lagging listing, a failed check and `noautoupdate.txt`.
+
 ## 1.1.1
 
 ### Changed

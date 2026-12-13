@@ -13,6 +13,8 @@
 #       # address: <text>                        handshake server address of the bot (BOT_HANDSHAKE_ADDRESS)
 #       # allow-log: <text>                      server log lines containing <text> are not plugin errors
 #       # stub: on                               documents that the scenario depends on the stub's answers.
+#       # stub-mode: <host>=<mode>               switches one host of the stub to a mode BEFORE the server starts
+#                                                (for what happens at start-up; `stub <host> <mode>` does it later).
 #     Every scenario runs with tools/stub/stub.py on BOT_STUB_PORT (default 25643) and every web service
 #     of the plugin mapped to it (test-only host map fixture), so no scenario contacts a real service;
 #     the stub is stopped by PID after the scenario.
@@ -175,10 +177,19 @@ write_stub_hostmap() {
   : > "$dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt"
   for h in api.minecraftservices.com api.mojang.com sessionserver.mojang.com eclipse.skinsrestorer.net \
            account.ely.by skinsystem.ely.by api.mineskin.org axolotl.skinsrestorer.net \
-           cool-skins.skinsrestorer.net api.github.com; do
+           cool-skins.skinsrestorer.net market.pumpkinmc.org; do
     echo "$h=$STUB_PORT" >> "$dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt"
   done
   echo "   stub host map -> $dir/DEBUG-HTTP-HOSTMAP-TEST-ONLY.txt (127.0.0.1:$STUB_PORT)"
+}
+# `# stub-mode: host=mode` header lines: the stub's mode for a host, set before the server boots.
+apply_stub_modes() {
+  local scn="$1" line
+  { grep -E '^#[[:space:]]*stub-mode:' "$scn" || true; } | sed -E 's/^#[[:space:]]*stub-mode:[[:space:]]*//' | while IFS= read -r line; do
+    curl -fsS --max-time 5 "http://127.0.0.1:$STUB_PORT/__mode/${line%%=*}/${line#*=}" > /dev/null \
+      || { echo "FAIL could not set the stub mode $line"; exit 2; }
+    echo "   stub mode ${line%%=*} -> ${line#*=}"
+  done
 }
 start_stub() {
   port_busy "$STUB_PORT" && { echo "FAIL stub port $STUB_PORT is in use"; return 1; }
@@ -291,6 +302,7 @@ for scn in "${scenarios[@]}"; do
   stub_args=()
   if scenario_uses_stub "$scn"; then
     if ! start_stub; then total_fail=1; continue; fi
+    apply_stub_modes "$scn" || { total_fail=1; stop_stub; continue; }
     stub_args=(--stub-port "$STUB_PORT" --stub-log "$STUB_LOG")
   fi
   if ! start_server; then total_fail=1; stop_server; continue; fi

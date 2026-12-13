@@ -66,7 +66,14 @@ Scenarios: `cmd_url_stub` (`/skin search|edit|upload|url|set <url>`, `/skull url
 `/sr setcustomname`, `/sr applyskin`), `cmd_purgeolddata` (seeded player files, only the old ones go),
 `cmd_random`, `cmd_random_none`, `tab_complete` (`/skin`, `/sr`, `/skull`), `self_transfer` (default config),
 `self_notice`, `self_transfer_nohost`, `net_failures`, `net_midrequest`, `load_50_logins`, `reload_restart`
-(+ `.phase2`), `proxy_mode`, `proxy_marker_file`, `proxy_off`, `update_check`, `update_check_off`.
+(+ `.phase2`), `proxy_mode`, `proxy_marker_file`, `proxy_off`, `update_check`, `update_check_off`, and since 1.1.2 `update_check_none`, `update_check_lagging`,
+`update_check_fail`, `update_check_noautoupdate` (the marketplace's answers: newer, none, a lagging listing, an unknown plugin;
+`noautoupdate.txt`).
+
+The header `# stub-mode: <host>=<mode>` sets a stub mode before the server boots (for what happens at start-up, like the
+update check). Besides the generic modes the stub has some that only `market.pumpkinmc.org` knows: `current` (no update),
+`lagging` (`update_available: true` with a version older than the plugin's), `unknownplugin` (the real 404 with its
+plain-text body), `badrequest` (400), `nofields` (`{}`). Its log lines carry the query string of that host.
 
 ## Plan 07 (API v0.2, 1.1.0)
 
@@ -82,7 +89,7 @@ Scenarios: `self_respawn` (+bot2, `pumpkin.selfRefresh: RESPAWN`), `xp_after_tri
 ### The local stub and the test-only host map (never talks to a real service)
 
 `tools/stub/stub.py` answers every web service the plugin contacts (Mojang, Eclipse, Ely.by, MineSkin, the
-recommendations feed, GitHub releases). `scripts/bot-test.sh` starts it on `127.0.0.1:BOT_STUB_PORT` (default 25643)
+recommendations feed, the Pumpkin Marketplace's `check-update`). `scripts/bot-test.sh` starts it on `127.0.0.1:BOT_STUB_PORT` (default 25643)
 for **every** scenario (since 1.1.0; `# stub: on` only documents that a scenario depends on the stub's answers)
 and stops it by PID afterwards. Like the real services, it knows no account for the names `nobody*` and the test
 bots `SkinsBot*`. It answers per host in a "mode" (`ok 500 429 429nr 404
@@ -94,7 +101,8 @@ writes; the plugin logs a `TEST ONLY` warning when it finds it. A mapped host is
 `127.0.0.1:<port>` only (path `/<host>/<path>`), never from another address, and an unmapped host is unaffected.
 Do not create that file in a production data folder.
 
-Real-network checks are only the selftest's read-only `mojang_https_get`, `mojang_profile_lookup` and
-`update_check_release` (`scripts/dev.sh smoke`), which SKIP on transport errors. The scenarios that looked names up
+Real-network checks are only the selftest's read-only `mojang_https_get` and `mojang_profile_lookup`
+(`skinsdebug selftest`), which SKIP on transport errors. The update check has none: since 1.1.2 the selftest's
+`update_check_decision` uses canned answers, and nothing in the tests or scenarios contacts `market.pumpkinmc.org`. The scenarios that looked names up
 at Mojang up to 1.0.2 (`set_notch_signed`, `skin_clear`, `skin_selector`, `sr_info_drop`, `gui_clear`) get the
 stub's answers. Uploads (MineSkin) are only ever sent to the stub.

@@ -8,14 +8,19 @@ The plugin's test-only host map (docs/BOT_TESTING.md) sends `https://<host>/<pat
 `<METHOD> /<host>/<path> mode=<mode>`.
 
 Modes: ok 500 429 429nr 404 204 empty truncated wrongtype garbage redirect big slow hang drop
+Modes only market.pumpkinmc.org knows (the Pumpkin Marketplace's check-update): current (no update),
+lagging (update_available true, but a version older than the plugin's), unknownplugin (the real 404 with
+its plain-text body), badrequest (the real 400), nofields (200 with an empty JSON object).
 """
 import argparse
 import base64
 import hashlib
+import itertools
 import json
 import sys
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODES = {}
@@ -24,7 +29,7 @@ LOG = None
 HOSTS = {
     "api.minecraftservices.com", "api.mojang.com", "sessionserver.mojang.com",
     "eclipse.skinsrestorer.net", "account.ely.by", "skinsystem.ely.by", "api.mineskin.org",
-    "axolotl.skinsrestorer.net", "cool-skins.skinsrestorer.net", "api.github.com",
+    "axolotl.skinsrestorer.net", "cool-skins.skinsrestorer.net", "market.pumpkinmc.org",
 }
 
 
@@ -49,7 +54,42 @@ def prop(seed):
     return {"name": "textures", "value": base64.b64encode(json.dumps(tex).encode()).decode(), "signature": "c2ln"}
 
 
-def respond_ok(host, method, path, body):
+def vkey(v):
+    """A version as a tuple of its leading numeric parts ("1.1.2-SNAPSHOT" -> (1, 1, 2))."""
+    out = []
+    for part in v.split("."):
+        digits = "".join(itertools.takewhile(str.isdigit, part))
+        if not digits:
+            break
+        out.append(int(digits))
+    return tuple(out)
+
+
+LATEST = "15.99.0"  # far ahead of the plugin's own version
+
+
+def market(query, mode):
+    """market.pumpkinmc.org/api/v1/rest/check-update: the answers seen on the real service."""
+    q = {k: v[0] for k, v in parse_qs(query, keep_blank_values=True).items()}
+    text = lambda st, t: (st, "text/plain; charset=utf-8", t.encode())
+    if mode == "badrequest" or not q.get("plugin_name") or not q.get("current_version"):
+        return text(400, "Missing query parameter")
+    if mode == "unknownplugin" or q["plugin_name"] != "PumpkinSkins":
+        return text(404, "Plugin not found on Pumpkin Market")
+    api = q.get("api_version", "0.2.0")
+    cur = q["current_version"]
+    if mode == "nofields":
+        return (200, "application/json", b"{}")
+    if mode == "current":
+        latest, avail = cur, False
+    elif mode == "lagging":
+        latest, avail = "0.9.0", True
+    else:
+        latest, avail = LATEST, vkey(LATEST) > vkey(cur)
+    return (200, "application/json", json.dumps({"update_available": avail, "latest_version": latest, "api_version": api}).encode())
+
+
+def respond_ok(host, method, path, body, mode="ok", query=""):
     """The normal answer of one service, or (status, content-type, bytes)."""
     parts = [p for p in path.split("?")[0].split("/") if p]
     js = lambda o, st=200: (st, "application/json", json.dumps(o).encode())
@@ -89,10 +129,8 @@ def respond_ok(host, method, path, body):
         p = prop(url)
         return js({"success": True, "skin": {"uuid": md5hex(url), "texture": {"data": {"value": p["value"], "signature": p["signature"]}}},
                    "rateLimit": {"next": {"relative": 10}}})
-    if host == "api.github.com":
-        # releases/latest: a version far ahead of the plugin's, with the wasm asset
-        return js({"tag_name": "15.99.0", "name": "15.99.0",
-                   "assets": [{"id": 1, "name": "pumpkin_skins.wasm", "url": "https://stub/a", "browser_download_url": "https://stub/pumpkin_skins.wasm"}]})
+    if host == "market.pumpkinmc.org":
+        return market(query, mode)
     if host == "cool-skins.skinsrestorer.net":
         return js([])
     return js({"error": "unknown host"}, 404)
@@ -144,9 +182,12 @@ class H(BaseHTTPRequestHandler):
         rest = "/" + "/".join(segs[1:])
         with LOCK:
             mode = MODES.get(host) or MODES.get("*") or "ok"
+        query = urlsplit(path).query
         if LOG:
             with open(LOG, "a") as f:
-                f.write(f"{self.command} /{host}{rest} mode={mode}"
+                # the query is logged for the marketplace only (its parameters are what the plugin sends)
+                shown = rest + ("?" + query if query and host == "market.pumpkinmc.org" else "")
+                f.write(f"{self.command} /{host}{shown} mode={mode}"
                         + (f" body={body[:200]}" if body else "") + "\n")
         if host not in HOSTS:
             return self._send(404, "text/plain", b"unknown host")
@@ -207,7 +248,7 @@ class H(BaseHTTPRequestHandler):
         if mode == "drop":
             self.connection.close()
             return
-        st, ctype, data = respond_ok(host, self.command, rest, body)
+        st, ctype, data = respond_ok(host, self.command, rest, body, mode, query)
         return self._send(st, ctype, data)
 
     do_GET = do_POST = do_PUT = do_DELETE = _handle

@@ -18,7 +18,7 @@ Real-client checklist (the bot sees packets, not pixels): see the list at the en
 - [ ] Behind a real Velocity or BungeeCord proxy running SkinsRestorer with `server.proxyMode.detection: ENABLED`:
   `/skin` on the proxy applies the skin on the backend, `/skins` opens the proxy's GUI and its clicks work, the
   skull command gives a head (the bot proves the protocol, not the real proxy).
-- [ ] The update check banner and the `OUTDATED` admin message against the real GitHub release endpoint.
+- [ ] The update check banner and the `OUTDATED` admin message against the real Pumpkin Marketplace (`market.pumpkinmc.org`; the tests and scenarios only use the local stub).
 - [ ] (1.1.0) A click in `/skins` that closes the menu: the own inventory can be used at once (the bot proves the
   server side, `gui_close_server`).
 - [x] (1.1.0, confirmed with a 26.4 client on 2026-12-13: skin shown, chat not marked) `pumpkin.selfRefresh: RESPAWN`: after `/skin set` the player sees the new skin on themself without

@@ -1,5 +1,5 @@
-//! The update checker (`sh/update/UpdateCheckerGitHub.java`, spec09 §1.8): request, release
-//! parsing, version comparison and the banners. Pure; the plugin schedules and prints.
+//! The update checker (spec09 §1.8; since 1.1.2 it asks the Pumpkin Marketplace instead of GitHub):
+//! request, answer parsing, the decision and the banners. Pure; the plugin schedules and prints.
 //!
 //! The downloader of Java is not ported (a WASM plugin cannot replace its own module), so the
 //! in-game `OUTDATED` admin message is always the notice (spec09 §2.6).
@@ -9,17 +9,19 @@ use serde::Deserialize;
 use crate::connections::http::{HttpMethod, HttpRequest, HttpResponse, build_http_request};
 use crate::error::SkinsError;
 
-/// The releases of this port (Java asks the SkinsRestorer repository, `UpdateCheckerGitHub.java:47`;
-/// its version numbers and downloads are not this plugin's).
-pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/Kuroizawa/PumpkinSkins/releases/latest";
-/// `UpdateCheckerGitHub.java:48`.
-pub const JAR_ASSET_NAME: &str = "pumpkin_skins.wasm";
-/// `UpdateCheckerGitHub.java:66-116`: the request timeout.
+/// The Pumpkin Marketplace's update endpoint (`GET`, no authentication).
+pub const CHECK_UPDATE_URL: &str = "https://market.pumpkinmc.org/api/v1/rest/check-update";
+/// The name the plugin is listed under on the marketplace (`plugin_name`).
+pub const PLUGIN_NAME: &str = "PumpkinSkins";
+/// The plugin API version this build targets (`api_version`): the marketplace then only reports
+/// versions a server with this API can load. Raise it with the `pumpkin-plugin-api` dependency.
+pub const PLUGIN_API_VERSION: &str = "0.2.0";
+/// The public page of the plugin on the marketplace (the "get it here" link in the messages).
+pub const MARKET_PAGE_URL: &str = "https://market.pumpkinmc.org/plugin/KGHzFTWD";
+/// The request timeout (`UpdateCheckerGitHub.java:66-116` used 90 s; kept).
 pub const UPDATE_TIMEOUT_MS: u32 = 90_000;
-/// Where a release of this port is downloaded (`<url>/tag/<version>`).
-pub const DOWNLOAD_URL: &str = "https://github.com/Kuroizawa/PumpkinSkins/releases";
-/// Warning when the request fails (`UpdateCheckerGitHub.java`, spec09 §1.8.3 step 6).
-pub const WARN_RELEASE_FAILED: &str = "Failed to get release info from api.github.com. \n If this message is repeated a lot, check that the server can reach api.github.com";
+/// Warning when the check fails (`UpdateCheckerGitHub.java`, spec09 §1.8.3 step 6).
+pub const WARN_RELEASE_FAILED: &str = "Failed to get update info from market.pumpkinmc.org. \n If this message is repeated a lot, check that the server can reach market.pumpkinmc.org";
 /// Info when the data folder holds `noautoupdate.txt` (or the legacy `noupdate.txt`).
 pub const INFO_AUTO_UPDATER_DISABLED: &str = "The update check is switched off by noautoupdate.txt in the data folder. New PumpkinSkins releases will not be announced.";
 
@@ -31,44 +33,91 @@ pub enum UpdateCause {
     NetworkDisabled,
 }
 
-/// `GET` of the latest release.
+/// The check URL for the running version: `plugin_name`, `current_version` and `api_version`
+/// as query parameters (form-encoded).
+#[must_use]
+pub fn check_update_url(current_version: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("plugin_name", PLUGIN_NAME)
+        .append_pair("current_version", current_version)
+        .append_pair("api_version", PLUGIN_API_VERSION)
+        .finish();
+    format!("{CHECK_UPDATE_URL}?{query}")
+}
+
+/// `GET` of the update answer for `current_version`.
 ///
 /// # Errors
 /// `Connections are disabled.` when `advanced.noConnections` is set.
-pub fn build_update_request(no_connections: bool, user_agent: &str) -> Result<HttpRequest, SkinsError> {
-    build_http_request(no_connections, HttpMethod::Get, LATEST_RELEASE_URL, user_agent, &[], None, UPDATE_TIMEOUT_MS)
+pub fn build_update_request(no_connections: bool, user_agent: &str, current_version: &str) -> Result<HttpRequest, SkinsError> {
+    build_http_request(no_connections, HttpMethod::Get, &check_update_url(current_version), user_agent, &[], None, UPDATE_TIMEOUT_MS)
 }
 
+/// The answer of the marketplace's `check-update`. Unknown fields (`api_version`) are ignored.
 #[derive(Debug, Deserialize)]
-struct Asset {
-    name: Option<String>,
+struct MarketAnswer {
+    update_available: Option<bool>,
+    latest_version: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Release {
-    tag_name: Option<String>,
-    assets: Option<Vec<Asset>>,
+/// What a check found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    /// A newer version is published (the version the marketplace names).
+    Available(String),
+    /// Nothing newer for this server.
+    UpToDate,
 }
 
-/// The tag of the latest release (`checkUpdate`, spec09 §1.8.3 steps 2-3).
+/// A body is quoted in an error message only up to this many characters.
+const QUOTE_LIMIT: usize = 120;
+
+fn quote(body: &str) -> String {
+    let trimmed = body.trim();
+    let cut: String = trimmed.chars().take(QUOTE_LIMIT).collect();
+    if trimmed.chars().count() > QUOTE_LIMIT { format!("{cut}...") } else { cut }
+}
+
+/// The decision of one check, from the finished request (`result` is what the HTTP driver
+/// returned: a response, or a transport failure such as `response too large`).
+///
+/// The marketplace's `update_available` is the answer. One rule of our own sits on top of it: an
+/// update is only reported when `latest_version` is newer than `current` by [`is_version_newer`].
+/// A marketplace that lags behind (a locally built or pre-release newer version, a listing not yet
+/// updated) then never announces an older or equal version. A `false` is never overridden: the
+/// server also knows which versions this server's plugin API can load.
 ///
 /// # Errors
-/// The Java exception messages: `GitHub error: <status>`, `No release info found`,
-/// `No jar asset found in release`.
-pub fn parse_release(resp: &HttpResponse) -> Result<String, String> {
-    if resp.status != 200 {
-        return Err(format!("GitHub error: {}", resp.status));
+/// A failed request, a status other than 200 (`404` unknown plugin, `400` bad parameters, any
+/// other), an empty or malformed body, missing fields, or a `latest_version` that cannot be
+/// compared.
+pub fn decide(current: &str, result: &Result<HttpResponse, String>) -> Result<UpdateOutcome, String> {
+    let resp = result.as_ref().map_err(|e| format!("Request failed: {e}"))?;
+    match resp.status {
+        200 => {}
+        404 => return Err(format!("Plugin not found on the Pumpkin Marketplace (HTTP 404): {}", quote(&resp.body))),
+        400 => return Err(format!("The Pumpkin Marketplace rejected the request (HTTP 400): {}", quote(&resp.body))),
+        status => return Err(format!("Pumpkin Marketplace error: HTTP {status}")),
     }
-    let release: Release = serde_json::from_str(&resp.body).map_err(|e| format!("Invalid release JSON: {e}"))?;
-    let assets = release.assets.unwrap_or_default();
-    let tag = release.tag_name.unwrap_or_default();
-    if assets.is_empty() || tag.is_empty() {
-        return Err("No release info found".to_string());
+    if resp.body.trim().is_empty() {
+        return Err("Empty answer from the Pumpkin Marketplace".to_string());
     }
-    if !assets.iter().any(|a| a.name.as_deref() == Some(JAR_ASSET_NAME)) {
-        return Err("No jar asset found in release".to_string());
+    let answer: MarketAnswer = serde_json::from_str(&resp.body).map_err(|e| format!("Invalid update JSON: {e}"))?;
+    let Some(available) = answer.update_available else {
+        return Err("No update info found: update_available is missing".to_string());
+    };
+    if !available {
+        return Ok(UpdateOutcome::UpToDate);
     }
-    Ok(tag)
+    let latest = answer.latest_version.unwrap_or_default();
+    if latest.trim().is_empty() {
+        return Err("No update info found: latest_version is missing".to_string());
+    }
+    if is_version_newer(current, &latest)? {
+        Ok(UpdateOutcome::Available(latest))
+    } else {
+        Ok(UpdateOutcome::UpToDate)
+    }
 }
 
 /// `SemanticVersion.fromString`: the leading digits and dots, parts parsed, padded to 3.
@@ -143,13 +192,13 @@ pub fn up_to_date_banner(cause: UpdateCause, version: &str, commit: &str, proxy_
 #[must_use]
 pub fn update_available_banner(first: bool, new_version: &str, version: &str, commit: &str, proxy_mode: bool) -> Vec<String> {
     if !first {
-        return vec![format!("A new version of PumpkinSkins ({new_version}) is available: {DOWNLOAD_URL}/tag/{new_version}")];
+        return vec![format!("A new version of PumpkinSkins ({new_version}) is available: {MARKET_PAGE_URL}")];
     }
     let mut lines = header(proxy_mode);
     lines.push(format!("    Version: {version}"));
     lines.push(format!("    Commit: {commit}"));
     lines.push(format!("    A new version ({new_version}) is available!"));
-    lines.push(format!("    {DOWNLOAD_URL}/tag/{new_version}"));
+    lines.push(format!("    {MARKET_PAGE_URL}"));
     lines.extend(footer());
     lines
 }
@@ -175,27 +224,122 @@ mod tests {
         assert!(is_version_newer("1.0.0", "v15.0.0").is_err());
     }
 
+    fn ok(body: &str) -> Result<HttpResponse, String> {
+        Ok(resp(200, body))
+    }
+
+    const NEWER: &str = r#"{"update_available":true,"latest_version":"1.1.2","api_version":"0.2.0"}"#;
+    const SAME: &str = r#"{"update_available":false,"latest_version":"1.1.1","api_version":"0.2.0"}"#;
+
     #[test]
-    fn release_parsing_has_the_java_errors() {
-        assert_eq!(parse_release(&resp(404, "{}")), Err("GitHub error: 404".to_string()));
-        assert_eq!(parse_release(&resp(200, r#"{"tag_name":"15.0.0","assets":[]}"#)), Err("No release info found".to_string()));
-        assert_eq!(
-            parse_release(&resp(200, r#"{"tag_name":"15.0.0","assets":[{"name":"x.jar"}]}"#)),
-            Err("No jar asset found in release".to_string())
-        );
-        assert_eq!(
-            parse_release(&resp(200, r#"{"tag_name":"15.0.0","name":"n","assets":[{"name":"pumpkin_skins.wasm","id":1}]}"#)),
-            Ok("15.0.0".to_string())
-        );
-        assert!(parse_release(&resp(200, "nope")).is_err());
+    fn an_update_is_reported() {
+        assert_eq!(decide("1.1.1", &ok(NEWER)), Ok(UpdateOutcome::Available("1.1.2".to_string())));
+    }
+
+    #[test]
+    fn no_update() {
+        assert_eq!(decide("1.1.1", &ok(SAME)), Ok(UpdateOutcome::UpToDate));
+    }
+
+    #[test]
+    fn a_false_is_never_overridden() {
+        // The server may know this server cannot load the newer version (api_version).
+        assert_eq!(decide("1.1.1", &ok(r#"{"update_available":false,"latest_version":"9.0.0"}"#)), Ok(UpdateOutcome::UpToDate));
+        assert_eq!(decide("1.1.1", &ok(r#"{"update_available":false}"#)), Ok(UpdateOutcome::UpToDate));
+    }
+
+    #[test]
+    fn an_older_or_equal_latest_version_is_not_an_update() {
+        // A marketplace that lags behind a locally built newer version does not nag.
+        assert_eq!(decide("1.2.0", &ok(r#"{"update_available":true,"latest_version":"1.1.1"}"#)), Ok(UpdateOutcome::UpToDate));
+        assert_eq!(decide("1.1.1", &ok(r#"{"update_available":true,"latest_version":"1.1.1"}"#)), Ok(UpdateOutcome::UpToDate));
+        assert_eq!(decide("1.1.2-SNAPSHOT", &ok(r#"{"update_available":true,"latest_version":"1.1.2"}"#)), Ok(UpdateOutcome::UpToDate));
+        assert_eq!(decide("1.1.1", &ok(r#"{"update_available":true,"latest_version":"1.10.0"}"#)), Ok(UpdateOutcome::Available("1.10.0".to_string())));
+    }
+
+    #[test]
+    fn unknown_plugin_is_an_error() {
+        let e = decide("1.1.1", &Ok(resp(404, "Plugin not found on Pumpkin Market"))).unwrap_err();
+        assert!(e.contains("404") && e.contains("Plugin not found on Pumpkin Market"), "{e}");
+    }
+
+    #[test]
+    fn a_rejected_request_is_an_error() {
+        let e = decide("1.1.1", &Ok(resp(400, "Missing query parameter plugin_name"))).unwrap_err();
+        assert!(e.contains("400") && e.contains("Missing query parameter"), "{e}");
+    }
+
+    #[test]
+    fn other_statuses_are_errors() {
+        for status in [201, 204, 301, 403, 429, 500, 503] {
+            let e = decide("1.1.1", &Ok(resp(status, NEWER))).unwrap_err();
+            assert!(e.contains(&status.to_string()), "{e}");
+        }
+    }
+
+    #[test]
+    fn broken_bodies_are_errors() {
+        for body in ["", "   \n", "nope", "{", "[]", "null", "\"x\"", "{\"update_available\":\"yes\"}", "{\"update_available\":null}"] {
+            assert!(decide("1.1.1", &ok(body)).is_err(), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn missing_fields_are_errors() {
+        assert!(decide("1.1.1", &ok("{}")).unwrap_err().contains("update_available"));
+        assert!(decide("1.1.1", &ok(r#"{"latest_version":"1.1.2"}"#)).unwrap_err().contains("update_available"));
+        assert!(decide("1.1.1", &ok(r#"{"update_available":true}"#)).unwrap_err().contains("latest_version"));
+        assert!(decide("1.1.1", &ok(r#"{"update_available":true,"latest_version":""}"#)).unwrap_err().contains("latest_version"));
+        assert!(decide("1.1.1", &ok(r#"{"update_available":true,"latest_version":"  "}"#)).unwrap_err().contains("latest_version"));
+        assert!(decide("1.1.1", &ok(r#"{"update_available":true,"latest_version":null}"#)).unwrap_err().contains("latest_version"));
+    }
+
+    #[test]
+    fn an_incomparable_latest_version_is_an_error() {
+        assert!(decide("1.1.1", &ok(r#"{"update_available":true,"latest_version":"v2"}"#)).is_err());
+        assert!(decide("1.1.1", &ok(r#"{"update_available":true,"latest_version":"latest"}"#)).is_err());
+    }
+
+    #[test]
+    fn transport_failures_are_errors() {
+        let e = decide("1.1.1", &Err("transport error: connection refused".to_string())).unwrap_err();
+        assert!(e.contains("connection refused"), "{e}");
+        // The HTTP driver's own cap on a response body (src/http.rs MAX_RESPONSE_BYTES).
+        let e = decide("1.1.1", &Err("response too large".to_string())).unwrap_err();
+        assert!(e.contains("response too large"), "{e}");
+    }
+
+    #[test]
+    fn a_long_error_body_is_cut() {
+        let e = decide("1.1.1", &Ok(resp(404, &"x".repeat(5000)))).unwrap_err();
+        assert!(e.len() < 300, "{}", e.len());
+    }
+
+    #[test]
+    fn an_extra_field_is_ignored() {
+        let body = r#"{"update_available":true,"latest_version":"1.1.2","api_version":"0.2.0","extra":{"a":1}}"#;
+        assert_eq!(decide("1.1.1", &ok(body)), Ok(UpdateOutcome::Available("1.1.2".to_string())));
     }
 
     #[test]
     fn request_follows_the_config() {
-        assert!(build_update_request(true, "ua").is_err());
-        let r = build_update_request(false, "ua").unwrap();
-        assert_eq!(r.url, LATEST_RELEASE_URL);
+        assert!(build_update_request(true, "ua", "1.1.1").is_err());
+        let r = build_update_request(false, "ua", "1.1.1").unwrap();
+        assert_eq!(r.method, HttpMethod::Get);
+        assert_eq!(
+            r.url,
+            "https://market.pumpkinmc.org/api/v1/rest/check-update?plugin_name=PumpkinSkins&current_version=1.1.1&api_version=0.2.0"
+        );
         assert_eq!(r.timeout_ms, UPDATE_TIMEOUT_MS);
+        assert!(r.body.is_none());
+        assert!(!r.url.contains("github"));
+    }
+
+    #[test]
+    fn the_version_is_encoded() {
+        let url = check_update_url("1.2.3+build 4&x=y");
+        assert!(url.contains("current_version=1.2.3%2Bbuild+4%26x%3Dy"), "{url}");
+        assert_eq!(url.matches('&').count(), 2);
     }
 
     #[test]
@@ -208,5 +352,11 @@ mod tests {
         assert!(b.iter().any(|l| l.contains("Proxy Mode")));
         let b = update_available_banner(false, "15.1.0", "1.0.0", "abc", false);
         assert_eq!(b.len(), 1);
+        assert!(b[0].contains("15.1.0") && b[0].contains(MARKET_PAGE_URL));
+        let b = update_available_banner(true, "15.1.0", "1.0.0", "abc", false);
+        assert!(b.iter().any(|l| l.contains("A new version (15.1.0) is available!")));
+        assert!(b.iter().any(|l| l.trim() == MARKET_PAGE_URL));
+        assert!(b.iter().any(|l| l.contains("github.com/Kuroizawa/PumpkinSkins/issues")));
+        assert!(!b.iter().any(|l| l.contains("releases")));
     }
 }

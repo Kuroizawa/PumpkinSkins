@@ -1,0 +1,19 @@
+# Update check that fails: the marketplace answers 404 "Plugin not found on Pumpkin Market" (plain
+# text). The plugin warns once, does not call itself outdated and logs no ERROR.
+# stub: on
+# stub-mode: market.pumpkinmc.org=unknownplugin
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+log_rewind
+expect_stub "GET /market.pumpkinmc.org/api/v1/rest/check-update?plugin_name=PumpkinSkins" 5s
+expect_log "Failed to get update info from market.pumpkinmc.org" 5s
+expect_no_log "api.github.com" 1s
+expect_no_log "A new version" 1s
+expect_no_log "This is the latest version!" 1s
+console op {bot}
+wait 1s
+reconnect 1s
+expect_no_chat "outdated version of PumpkinSkins" 3s
+expect_no_log "ERROR"

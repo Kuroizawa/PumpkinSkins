@@ -1,0 +1,19 @@
+# Update check, nothing newer on the (stub) Pumpkin Marketplace: `update_available: false` is
+# believed, the start-up banner says "latest version", the plugin stays not-outdated and an admin who
+# joins is told nothing.
+# stub: on
+# stub-mode: market.pumpkinmc.org=current
+# config: pumpkin.selfRefresh=NOTICE
+# config: api.fetchRecommendedSkins=false
+# config: login.offlineModeWarning.enabled=false
+wait 3s
+log_rewind
+expect_stub "GET /market.pumpkinmc.org/api/v1/rest/check-update?plugin_name=PumpkinSkins&current_version=1.1.2&api_version=0.2.0" 5s
+expect_log "This is the latest version!" 5s
+expect_no_log "A new version" 1s
+expect_no_log "Failed to get update info" 1s
+console op {bot}
+wait 1s
+reconnect 1s
+expect_no_chat "outdated version of PumpkinSkins" 3s
+expect_no_log "ERROR"

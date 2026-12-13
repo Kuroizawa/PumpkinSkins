@@ -102,9 +102,34 @@ pub async fn run(server: &Server) {
     report("recommendations_disabled", recommendations_disabled());
     report("recommendations_seeded", recommendations_seeded());
     report("recommendations_live", recommendations_live());
+    report("update_check_decision", update_check_decision());
 
     start_network(server).await;
     finish_one(); // the synchronous part
+}
+
+/// The update check's request and decision on canned marketplace answers (no network: the real
+/// endpoint is never contacted by a test).
+fn update_check_decision() -> Result<String, String> {
+    use skins_core::connections::http::HttpResponse;
+    use skins_core::update::{UpdateOutcome, build_update_request, decide};
+    let req = build_update_request(false, "ua", "1.1.1").map_err(err)?;
+    if !req.url.starts_with("https://market.pumpkinmc.org/api/v1/rest/check-update?plugin_name=PumpkinSkins&current_version=1.1.1") {
+        return Err(req.url);
+    }
+    let answer = |body: &str| Ok(HttpResponse::new(200, body, Vec::new()));
+    match decide("1.1.1", &answer(r#"{"update_available":true,"latest_version":"1.1.2","api_version":"0.2.0"}"#)) {
+        Ok(UpdateOutcome::Available(v)) if v == "1.1.2" => {}
+        other => return Err(format!("update: {other:?}")),
+    }
+    match decide("1.1.1", &answer(r#"{"update_available":false,"latest_version":"1.1.1","api_version":"0.2.0"}"#)) {
+        Ok(UpdateOutcome::UpToDate) => {}
+        other => return Err(format!("no update: {other:?}")),
+    }
+    if decide("1.1.1", &Ok(HttpResponse::new(404, "Plugin not found on Pumpkin Market", Vec::new()))).is_ok() {
+        return Err("404 was accepted".to_string());
+    }
+    Ok(req.url)
 }
 
 /// The permission table: 35 distinct nodes in the plugin namespace, dynamic skin node lower-cased.
@@ -444,7 +469,6 @@ async fn start_network(server: &Server) {
     if no_conn {
         skip("mojang_https_get", "advanced.noConnections is set");
         skip("mojang_profile_lookup", "advanced.noConnections is set");
-        skip("update_check_release", "advanced.noConnections is set");
         return;
     }
     // The console `/sr status` goes through the real command and the job system.
@@ -455,11 +479,6 @@ async fn start_network(server: &Server) {
             jobs::spawn(Kind::Selftest { name: "mojang_https_get" }, Machine::Raw(Some(req)));
         }
         Err(e) => report("mojang_https_get", Err(err(e))),
-    }
-    // The update check against the real release endpoint (read-only GET): SKIP when it cannot be reached.
-    if let Ok(req) = skins_core::update::build_update_request(false, &ua) {
-        PENDING.fetch_add(1, Ordering::Relaxed);
-        jobs::spawn(Kind::Selftest { name: "update_check_release" }, Machine::Raw(Some(req)));
     }
     if let Some(machine) = with_core(|c| ServiceCheckerMachine::new(&mut c.rng)) {
         PENDING.fetch_add(1, Ordering::Relaxed);
@@ -482,14 +501,6 @@ pub fn on_job(name: &'static str, out: Output) {
             );
         }
         ("mojang_https_get", Output::Raw(Err(e))) => skip(name, &e),
-        ("update_check_release", Output::Raw(Err(e))) => skip(name, &e),
-        ("update_check_release", Output::Raw(Ok(resp))) => {
-            if resp.status == 403 || resp.status == 429 {
-                skip(name, &format!("GitHub rate limit (status {})", resp.status));
-            } else {
-                report(name, skins_core::update::parse_release(&resp).map(|tag| format!("latest={tag}")));
-            }
-        }
         ("mojang_profile_lookup", Output::PlayerSkin(Ok(Some(found)))) => {
             let signed = !found.skin_property.signature.is_empty();
             report(

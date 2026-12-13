@@ -1,18 +1,24 @@
-# Update check against the LOCAL STUB (spec09 §1.8): the start-up check finds a newer release,
-# prints the banner once, flags the plugin outdated, and an admin who joins is told (OUTDATED).
+# Update check against the LOCAL STUB's Pumpkin Marketplace (spec09 §1.8): the start-up check asks
+# check-update with the plugin's name, version and API version, finds a newer release, prints the
+# banner once, flags the plugin outdated, and an admin who joins is told (OUTDATED). Nothing is asked
+# of GitHub any more.
 # stub: on
 # config: pumpkin.selfRefresh=NOTICE
 # config: api.fetchRecommendedSkins=false
 # config: login.offlineModeWarning.enabled=false
 wait 3s
 log_rewind
-expect_stub "GET /api.github.com/repos/Kuroizawa/PumpkinSkins/releases/latest" 5s
+expect_stub "GET /market.pumpkinmc.org/api/v1/rest/check-update?plugin_name=PumpkinSkins&current_version=1.1.2&api_version=0.2.0" 5s
 expect_log "A new version (15.99.0) is available!" 5s
-expect_log "https://github.com/Kuroizawa/PumpkinSkins/releases/tag/15.99.0" 5s
+expect_log "https://market.pumpkinmc.org/plugin/KGHzFTWD" 5s
+expect_no_log "github.com/Kuroizawa/PumpkinSkins/releases" 1s
 # the bot is not an admin yet: no message at join
 expect_no_chat "outdated version of PumpkinSkins"
 console op {bot}
 wait 1s
 reconnect 1s
 expect_chat "uses an outdated version of PumpkinSkins" 10s
+# the same message carries the marketplace link (a second join, the first expect_chat consumed the message)
+reconnect 1s
+expect_chat "https://market.pumpkinmc.org/plugin/KGHzFTWD" 10s
 expect_no_log "ERROR"
